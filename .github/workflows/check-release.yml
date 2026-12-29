@@ -1,0 +1,58 @@
+# Installs the published files on clean computers and plays real battles with them.
+name: Check release
+on:
+  workflow_dispatch:
+  push: { branches: [main], paths: ['.github/workflows/check-release.yml'] }
+permissions: { contents: read }
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, ubuntu-22.04, ubuntu-24.04, macos-15, macos-15-intel] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - name: Download the latest release
+        run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Windows-*) P='*.exe' ;; Linux-*) P='*linux*' ;; macOS-ARM64) P='*arm64.dmg' ;; macOS-*) P='*x64.dmg' ;;
+          esac
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern "$P" --pattern SHA256SUMS.txt
+          ls -l
+          for f in *.exe *.dmg *.deb *.AppImage; do
+            [ -f "$f" ] || continue
+            want=$(grep " \*\?$f$" SHA256SUMS.txt | cut -d' ' -f1)
+            have=$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d' ' -f1 | tr -d '\\')
+            [ -n "$want" ] && [ "$want" = "$have" ] || { echo "wrong checksum: $f"; exit 1; }
+            echo "checksum fine: $f"
+          done
+      - name: Install and play (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process (Get-Item *.exe).FullName -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs", $env:ProgramFiles -Recurse -Filter 'Xtra Battle.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw 'not installed' }
+          "installed at $($exe.FullName)"
+          & $exe.FullName --smoke | Out-Host
+          if ($LASTEXITCODE) { throw "smoke run failed: $LASTEXITCODE" }
+          Start-Process (Get-ChildItem $exe.DirectoryName -Filter 'Uninstall*.exe').FullName -ArgumentList '/S' -Wait
+          Start-Sleep 15
+          if (Test-Path $exe.FullName) { throw 'still there after uninstalling' }
+          'uninstalled'
+      - name: Install and play (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ./*.deb
+          xvfb-run -a xtra-battle --smoke
+          chmod +x ./*.AppImage && xvfb-run -a ./*.AppImage --appimage-extract-and-run --smoke --no-sandbox
+      - name: Install and play (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/xb ./*.dmg
+          cp -R "/tmp/xb/Xtra Battle.app" /Applications/
+          hdiutil detach /tmp/xb
+          codesign --verify --deep --strict "/Applications/Xtra Battle.app" && echo 'signature is intact (ad hoc)'
+          "/Applications/Xtra Battle.app/Contents/MacOS/Xtra Battle" --smoke
