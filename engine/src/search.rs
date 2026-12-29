@@ -5,7 +5,7 @@ use crate::ctx::{Ctx, MAXM, N_GLOB, N_MON};
 use crate::info::Tables;
 use crate::net::{ActSample, Model, Sample, sigmoid};
 use crate::policy::{self, Joint, SlotCand, joint_cands, quick_choice, unit};
-use pikapro::state::{PokemonState, SideId, Volatiles};
+use pikapro::state::{PokemonState, SideId, Status, Volatiles};
 use pikapro::stats::calc_stat;
 use pikapro::{Battle, BattleRng, Choice, Format, Investment, Request, Seed, StatSystem};
 use pikapro_data::{MoveCategory, Nature, Stat, Stats};
@@ -278,10 +278,18 @@ pub fn believed_preview(battle: &Battle, side: SideId) -> (Battle, Belief) {
 }
 
 impl Belief {
+    /// Everything that has been on the field is known from then on. Damage,
+    /// a status or a faint also prove it: a Pokémon can come in and leave
+    /// (or faint) within one turn, between two decisions.
     pub fn observe(&mut self, b: &Battle, side: SideId) {
         let s = b.state().side(side.foe());
         for k in s.active.iter().flatten() {
             self.seen |= 1 << s.team[*k as usize].id;
+        }
+        for p in s.team.iter() {
+            if p.hp < p.max_hp() || p.status != Status::None {
+                self.seen |= 1 << p.id;
+            }
         }
     }
 

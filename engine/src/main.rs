@@ -727,7 +727,13 @@ fn handle(sh: &Arc<Shared>, pool: &Arc<Pool>, v: Value) -> Result<(), String> {
 }
 
 fn main() {
-    std::panic::set_hook(Box::new(|i| eprintln!("panic: {i}")));
+    std::panic::set_hook(Box::new(|i| {
+        let place = i.location().map_or(String::new(), |l| format!("{}:{}", l.file().rsplit(['/', '\\']).next().unwrap_or(""), l.line()));
+        eprintln!("panic at {place}: {}", i.payload_as_str().unwrap_or(""));
+        if std::env::var_os("RUST_BACKTRACE").is_some() {
+            eprintln!("{}", std::backtrace::Backtrace::force_capture());
+        }
+    }));
     let sh = Arc::new(Shared { models: RwLock::default(), tables: RwLock::default(), replay: Mutex::default(), threads: AtomicUsize::new(1) });
     for n in ["current", "hand"] {
         sh.models.write().unwrap().insert(n.into(), Arc::new(Model::hand()));

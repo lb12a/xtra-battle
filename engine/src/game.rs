@@ -153,12 +153,17 @@ pub fn play(s: &Setup<'_>, mut obs: Observer<'_>) -> Result<Outcome, String> {
     }
     let mut hp = [[(0u16, 1u16); 6]; 2];
     let mut last: Option<(u8, u8, MoveId)> = None;
+    // Registration ids that have come in, also between two decisions.
+    let shown = std::cell::Cell::new([0u8; 2]);
     let mut drain = |b: &mut Battle, out: &mut Outcome, obs: &mut Observer<'_>| {
         let turn = b.turn();
         for e in b.drain_events() {
             match e {
                 BattleEvent::Switch { actor, hp: h, max_hp, .. } | BattleEvent::Drag { actor, hp: h, max_hp, .. } => {
                     hp[actor.pos.side.index()][actor.id as usize] = (h, max_hp);
+                    let mut x = shown.get();
+                    x[actor.pos.side.index()] |= 1 << actor.id;
+                    shown.set(x);
                 }
                 BattleEvent::Move { user, move_id, .. } => last = Some((user.pos.side.index() as u8, user.id, move_id)),
                 BattleEvent::Heal { target, hp: h, max_hp, .. } => hp[target.pos.side.index()][target.id as usize] = (h, max_hp),
@@ -213,11 +218,12 @@ pub fn play(s: &Setup<'_>, mut obs: Observer<'_>) -> Result<Outcome, String> {
         }
         for side in SideId::BOTH {
             let i = side.index();
+            let belief = beliefs[i].as_mut().unwrap();
+            belief.seen |= shown.get()[1 - i];
+            belief.observe(&b, side);
             if b.legal_actions(side).is_waiting() {
                 continue;
             }
-            let belief = beliefs[i].as_mut().unwrap();
-            belief.observe(&b, side);
             ds[i] = Some(s.agents[i].choose(&b, side, belief, &mut rngs[i], keep));
         }
         let request = SideId::BOTH.map(|x| match b.request(x) {
