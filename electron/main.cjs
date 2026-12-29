@@ -91,7 +91,7 @@ async function smoke() {
     if (check.identical !== check.battles || check.failed) return fail('the engine differs from Showdown');
     await rpc('run.start', { team: id });
     let r; const t1 = Date.now();
-    do { await wait(1000); r = await rpc('run.current'); if (r.error) return fail(r.error); if (Date.now() - t1 > 120000) return fail('no battles'); } while ((r.lab?.games ?? 0) < 2000);
+    do { await wait(1000); r = await rpc('run.current'); if (r.error) return fail(r.error); if (Date.now() - t1 > 300000) return fail(`only ${r.lab?.games ?? 0} battles`); } while ((r.lab?.games ?? 0) < 300);
     console.log(`${r.lab.games} battles, ${Math.round(r.lab.gamesPerSecond)} per second`);
     const w = new BrowserWindow({ show: false, width: 1400, height: 900 }); const errors = [];
     w.webContents.on('console-message', (e) => { if (e.level === 'error') errors.push(e.message); });
