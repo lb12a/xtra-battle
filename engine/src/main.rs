@@ -340,6 +340,8 @@ struct TrainJob {
     games: usize,
     kind: Kind,
     model: Arc<Model>,
+    /// Where learning continues from; the games come from `model`.
+    init: Arc<Model>,
     tables: Arc<info::Tables>,
     seed: u64,
     out: String,
@@ -363,7 +365,7 @@ impl TrainJob {
         let cut = games.len() / 10;
         let hold: Vec<Sample> = games[..cut].iter().flatten().cloned().collect();
         let fresh: Vec<Sample> = games[cut..].iter().flatten().cloned().collect();
-        let mut m = (*self.model).clone();
+        let mut m = (*self.init).clone();
         let mut buf = self.sh.replay.lock().unwrap();
         let positions = fresh.len();
         buf.extend(fresh);
@@ -374,7 +376,7 @@ impl TrainJob {
         let h: Vec<&Sample> = hold.iter().collect();
         let before = if m.trained { net::loss(&m, &h) } else { (core::f32::consts::LN_2, 0.5) };
         let threads = self.sh.threads.load(Ordering::Relaxed).max(1);
-        net::train(&mut m, &buf, &net::TrainOpts { epochs: self.epochs, batch: 512, lr: if self.model.trained { 6e-4 } else { 1.5e-3 }, mix: if self.model.trained { self.mix } else { 0.0 }, threads, seed: self.seed });
+        net::train(&mut m, &buf, &net::TrainOpts { epochs: self.epochs, batch: 512, lr: if self.init.trained { 6e-4 } else { 1.5e-3 }, mix: if self.model.trained { self.mix } else { 0.0 }, threads, seed: self.seed });
         let after = net::loss(&m, &h);
         let ce = net::train_prior(&mut m.pol, &acts, 3, 0.02);
         let ok = m.w.iter().chain(&m.pol).all(|x| x.is_finite());
@@ -681,8 +683,13 @@ fn handle(sh: &Arc<Shared>, pool: &Arc<Pool>, v: Value) -> Result<(), String> {
                 t.validate(&format).map_err(|e| e.to_string())?;
             }
             let (kind, model) = sh.agent(&v["agent"])?;
+            let init = match v["init"].as_str() {
+                Some(n) => sh.models.read().unwrap().get(n).cloned().ok_or_else(|| format!("unknown model {n}"))?,
+                None => model.clone(),
+            };
             pool.push(Arc::new(TrainJob {
                 id,
+                init,
                 sh: sh.clone(),
                 tables: sh.tables(&format),
                 format,

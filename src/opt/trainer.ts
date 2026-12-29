@@ -29,6 +29,8 @@ export class Trainer {
   private db: Store;
   private e: Engine;
   readonly format: string;
+  /** The learner goes on from its last state, promoted or not. */
+  private learner = '';
   constructor(db: Store, e: Engine, format: string) { this.db = db; this.e = e; this.format = format; }
 
   current(): any | undefined { return this.db.get("SELECT * FROM models WHERE format=? AND status='current' ORDER BY id DESC", this.format); }
@@ -51,7 +53,7 @@ export class Trainer {
     const n = (this.db.get('SELECT MAX(id) n FROM models')?.n ?? 0) + 1;
     const name = `${this.format}-${String(n).padStart(4, '0')}`;
     const out = path.join(MODELS, `${name}.bin`);
-    const r = await this.e.send({ op: 'train', format: this.format, teams, games, agent: { kind, model: 'current' }, seed, out, epochs, mix: 0.35 });
+    const r = await this.e.send({ op: 'train', format: this.format, teams, games, agent: { kind, model: 'current' }, ...(this.learner ? { init: 'learner' } : {}), seed, out, epochs, mix: 0.35 });
     if (r.cancelled) throw new Error('cancelled');
     await this.e.send({ op: 'model', name: 'challenger', path: out });
     const L = await league(this.e, this.format, teams, { kind, model: 'challenger' }, { kind, model: 'current' }, 3000, seed ^ 0x5bd1, prio);
@@ -62,6 +64,10 @@ export class Trainer {
       this.db.run('INSERT INTO models(id,format,name,path,status,games,metrics,created) VALUES(?,?,?,?,?,?,?,?)', n, this.format, name, out, promoted ? 'current' : 'rejected', total,
         JSON.stringify({ lossBefore: r.lossBefore, lossAfter: r.lossAfter, accuracy: r.accAfter, positions: r.positions, league: L, agent: kind }), Date.now());
     });
+    // Clearly behind: start again from the champion instead of drifting on.
+    const lost = L.rate + 1.64 * L.se < 0.5;
+    this.learner = lost ? '' : name;
+    if (!lost) await this.e.send({ op: 'model', name: 'learner', path: out });
     if (promoted) await this.load(); else fs.rmSync(out, { force: true });
     // Former winners beyond the newest six are only history rows.
     for (const o of this.db.all("SELECT id, path FROM models WHERE format=? AND status='former' ORDER BY id DESC LIMIT -1 OFFSET 6", this.format)) fs.rmSync(o.path, { force: true });

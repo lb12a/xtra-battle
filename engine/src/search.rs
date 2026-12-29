@@ -18,6 +18,8 @@ pub struct SearchCfg {
     pub refine: u32,
     pub depth: u32,
     pub preview: usize,
+    /// Rounds of the first look at all team-preview plans.
+    pub screen: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -35,14 +37,14 @@ pub struct Agent<'a> {
 }
 
 pub fn kind_by_name(name: &str) -> Option<Kind> {
-    let s = |own, foe, first, refine, depth, preview| Kind::Search(SearchCfg { own, foe, first, refine, depth, preview });
+    let s = |own, foe, first, refine, depth, preview, screen| Kind::Search(SearchCfg { own, foe, first, refine, depth, preview, screen });
     Some(match name {
         "random" => Kind::Random,
         "greedy" => Kind::Greedy,
         "heuristic" => Kind::Heuristic,
-        "search-fast" => s(5, 5, 1, 0, 0, 10),
-        "search" => s(7, 7, 1, 1, 0, 14),
-        "search-deep" => s(9, 9, 1, 3, 1, 18),
+        "search-fast" => s(5, 5, 1, 0, 0, 9, 4),
+        "search" => s(7, 7, 1, 1, 0, 14, 7),
+        "search-deep" => s(9, 9, 1, 3, 1, 20, 10),
         _ => return None,
     })
 }
@@ -382,8 +384,7 @@ pub fn preview(a: &Agent<'_>, pb: &Battle, side: SideId, cfg: &SearchCfg, rng: &
     // Screening: every plan against random answers, paired so both sides
     // share the samples.
     let (mut so, mut sf) = (vec![(0.0f32, 0.0f32); own.len()], vec![(0.0f32, 0.0f32); foe.len()]);
-    let rounds = 6;
-    for _ in 0..rounds {
+    for _ in 0..cfg.screen {
         for i in 0..own.len().max(foe.len()) {
             let (x, y) = (i % own.len(), rng.random(foe.len() as u32) as usize);
             let v = play(&own[x], &foe[y], rng);

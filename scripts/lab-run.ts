@@ -1,0 +1,36 @@
+// Headless optimisation: node scripts/lab-run.ts <team.txt> <seconds> [format]
+// Locks as in the example: everything about Gholdengo except nature and points.
+import fs from 'node:fs';
+import { Store } from '../src/core/db.ts';
+import { importTeam } from '../src/core/team.ts';
+import { createTeam, setConstraints } from '../src/core/teams.ts';
+import { freeLock } from '../src/core/locks.ts';
+import { Engine } from '../src/engine/client.ts';
+import { Governor } from '../src/server/governor.ts';
+import { Runs } from '../src/server/runs.ts';
+import { Trainer } from '../src/opt/trainer.ts';
+const [file, secs = '60', format = 'gen9championsvgc2026regmd', lock = 'Gholdengo'] = process.argv.slice(2);
+const db = new Store(process.env.LAB_DB), e = new Engine((w) => console.error('engine exit', w)), gov = new Governor(db, e);
+if (process.env.THREADS) await e.configure({ op: 'config', threads: Number(process.env.THREADS), duty: 1 }); else gov.start();
+console.log('model', await new Trainer(db, e, format).load());
+const { team, problems } = importTeam(fs.readFileSync(file, 'utf8'), format);
+if (problems.length) throw new Error(problems.join('\n'));
+const id = createTeam(db, 'Laborlauf', format, team);
+setConstraints(db, id, { locks: team.map((s) => s.species === lock ? { species: true, item: true, ability: true, nature: false, points: false, moves: s.moves } : freeLock()) });
+const runs = new Runs(db, e, gov);
+runs.onChange = (k, d) => { if (k === 'event') console.log(`[${d.kind}] ${d.text}`); };
+const run = runs.start(id);
+const t0 = Date.now();
+while (Date.now() - t0 < Number(secs) * 1000 && runs.state === 'running') await new Promise((r) => setTimeout(r, 500));
+await runs.pause();
+const s = runs.snapshot()!;
+const pc = (x: number) => (100 * x).toFixed(1);
+console.log({ run, gen: s.generation, games: s.games, variants: s.variants, invalid: s.invalid, unfinished: s.unfinished, promotions: s.promotions, attempts: s.attempts, heat: s.heat, skill: s.skill, secs: (Date.now() - t0) / 1000, gps: s.games / ((Date.now() - t0) / 1000) });
+console.log('train original', pc(s.original.rate), 'best', pc(s.best.rate), '±', pc(1.96 * s.best.se), 'worst10', pc(s.original.worst), '->', pc(s.best.worst));
+if (s.holdout) console.log('HOLDOUT original', pc(s.holdout.original.rate), 'best', pc(s.holdout.best.rate), 'diff', pc(s.holdout.diff), '±', pc(1.96 * s.holdout.se), 'games', s.holdout.best.games);
+console.log(s.change);
+console.log(s.islands.map((i) => `${i.name}: ${i.tried} tried, ${i.good} good, best ${i.best ? pc(i.best) : '-'}`).join('\n'));
+console.log(s.ops.slice(0, 20).map((o) => `${o.op} ${o.wins}/${o.tries}`).join('  '));
+console.log(s.weaknesses.slice(0, 6).map((w) => w.text).join('\n'));
+if (runs.error) console.log('ERROR', runs.error);
+e.close(); gov.stop(); db.close(); process.exit(0);
