@@ -3,7 +3,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import type { Store } from '../core/db.ts';
-import { MODELS } from '../core/paths.ts';
+import { MODELS, ROOT } from '../core/paths.ts';
 import { pack } from '../core/team.ts';
 import { Rng } from '../core/rng.ts';
 import type { AgentSpec, Engine } from '../engine/client.ts';
@@ -41,6 +41,10 @@ export class Trainer {
     if (m && fs.existsSync(m.path)) {
       try { await this.e.configure({ op: 'model', name: 'current', path: m.path }); return m.name; } catch { this.db.run("UPDATE models SET status='broken' WHERE id=?", m.id); return this.load(); }
     }
+    // Nothing trained on this computer yet: start with the network that ships
+    // with the program, else with the hand-written evaluation.
+    const shipped = path.join(ROOT, 'engine/models', `${this.format}.bin`);
+    if (fs.existsSync(shipped)) { try { await this.e.configure({ op: 'model', name: 'current', path: shipped }); return 'Mitgeliefertes Netz'; } catch { /* other network size */ } }
     await this.e.configure({ op: 'model', name: 'current' });
     return 'Handregeln';
   }
