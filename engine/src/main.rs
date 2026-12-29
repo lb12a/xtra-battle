@@ -603,6 +603,56 @@ fn analyze(sh: &Shared, v: &Value) -> Result<Value, String> {
         "plans": [o.plans[me.index()].map(|p| p.ids().to_vec()), o.plans[me.foe().index()].map(|p| p.ids().to_vec())]}))
 }
 
+/// What to do on turn one with both plans given: the search's mix, averaged
+/// over many guesses about what can't be seen.
+fn opening(sh: &Shared, v: &Value) -> Result<Value, String> {
+    let f = format_of(v)?;
+    let teams = [team_of(v["a"].as_str().unwrap_or(""), &f)?, team_of(v["b"].as_str().unwrap_or(""), &f)?];
+    let (kind, model) = sh.agent(&v["agent"])?;
+    let t = sh.tables(&f);
+    let ag = Agent { kind, model: &model, t: &t };
+    let pv = game::previews(&f, [&teams[0], &teams[1]], [&ag, &ag])?;
+    let plans = [plan_of(&v["planA"], &f).ok_or("planA missing")?, plan_of(&v["planB"], &f).ok_or("planB missing")?];
+    let n = v["samples"].as_u64().unwrap_or(24).clamp(1, 400);
+    let mut acc: [Vec<(Choice, f32, f32, Value)>; 2] = [vec![], vec![]];
+    let (mut value, mut cnt) = (0.0, 0.0f32);
+    for k in 0..n {
+        let mut b = Battle::new(f.clone(), [teams[0].clone(), teams[1].clone()], pikapro::BattleOptions::new(Seed::fast(0x09E7 + k)).without_events()).map_err(|e| e.to_string())?;
+        let mut bel = SideId::BOTH.map(|s| search::believed_preview(&b, s).1);
+        for s in SideId::BOTH {
+            bel[s.index()].preview = pv[s.index()].clone();
+        }
+        for s in SideId::BOTH {
+            b.submit(s, Choice::team(plans[s.index()].ids())).map_err(|e| e.to_string())?;
+        }
+        if !matches!(b.request(SideId::P1), pikapro::Request::Move) || !matches!(b.request(SideId::P2), pikapro::Request::Move) {
+            continue;
+        }
+        let mut r = pikapro::BattleRng::new(Seed::fast(0xAB + k));
+        for s in SideId::BOTH {
+            bel[s.index()].observe(&b, s);
+            let d = ag.choose(&b, s, &bel[s.index()], &mut r, true);
+            if s == SideId::P1 {
+                value += d.value.unwrap_or(0.5);
+                cnt += 1.0;
+            }
+            for (c, p, x) in &d.own {
+                let a = &mut acc[s.index()];
+                match a.iter_mut().find(|q| q.0 == *c) {
+                    Some(q) => (q.1, q.2) = (q.1 + p, q.2 + p * x),
+                    None => a.push((*c, *p, p * x, describe(&b, s, c))),
+                }
+            }
+        }
+    }
+    let out = |a: &mut Vec<(Choice, f32, f32, Value)>| {
+        a.sort_by(|p, q| q.1.total_cmp(&p.1));
+        a.iter().take(6).filter(|q| q.1 > 0.0).map(|q| json!({"p": q.1 / cnt.max(1.0), "v": q.2 / q.1, "action": q.3})).collect::<Vec<_>>()
+    };
+    let [mut x, mut y] = acc;
+    Ok(json!({"value": value / cnt.max(1.0), "samples": cnt, "me": out(&mut x), "foe": out(&mut y)}))
+}
+
 /// The input log of one battle in Showdown's random stream, so the reference
 /// simulator can replay it.
 fn trace(sh: &Shared, v: &Value) -> Result<Value, String> {
@@ -719,6 +769,10 @@ fn handle(sh: &Arc<Shared>, pool: &Arc<Pool>, v: Value) -> Result<(), String> {
         "analyze" => {
             let sh = sh.clone();
             task(Box::new(move || analyze(&sh, &v)));
+        }
+        "opening" => {
+            let sh = sh.clone();
+            task(Box::new(move || opening(&sh, &v)));
         }
         "trace" => {
             let sh = sh.clone();

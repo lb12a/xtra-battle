@@ -629,6 +629,8 @@ export class Lab {
     return { rate: x.score.rate, se: x.score.se, games: x.score.games, real: w ? s / w : x.score.rate, worst: tail(x.cells, this.weights, 0.1) };
   }
 
+  cellsOfBest(): Map<number, Cell> { return this.best.cells; }
+
   summary() {
     return { games: this.games, variants: this.variants, generation: this.gen, promotions: this.promotions, best: this.reading(this.best), original: this.reading(this.origin), holdout: this.holdout, bestTeam: this.best.team, elapsed: this.elapsedNow() };
   }
