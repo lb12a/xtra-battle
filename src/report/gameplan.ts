@@ -35,7 +35,7 @@ export const say = (a: Action[]): string => a.filter((x) => x.t !== 'pass').map(
 
 export async function gameplan(e: Engine, format: string, mine: Team, foe: Team, o: { thorough?: boolean; tick?: (p: number, what: string) => void } = {}): Promise<Gameplan> {
   const f = loadFormat(format), t0 = Date.now(), k = o.thorough ? 3 : 1, tick = o.tick ?? (() => {});
-  const teams = [pack(mine), pack(foe)], agent: AgentSpec = 'search', prio = 20;
+  const teams = [pack(mine), pack(foe)], agent: AgentSpec = 'search+99x6', prio = 20;
   const seed = hash32(teams.join('/'));
   const names = (t: Team, ids: number[]) => ids.map((i) => t[i].species);
   const lead = f.profile.activePerSide;
@@ -81,7 +81,7 @@ export async function gameplan(e: Engine, format: string, mine: Team, foe: Team,
   const cells = rows.map((_, i) => cols.map((_, j) => of(grid[i * cols.length + j])));
   tick(0.8, 'Erster Zug');
   const openings = await Promise.all(cols.map(async (c, j) => {
-    const r = await e.send({ op: 'opening', format, a: teams[0], b: teams[1], planA: best.ids, planB: c.ids, agent: 'search', samples: 40 * k });
+    const r = await e.send({ op: 'opening', format, a: teams[0], b: teams[1], planA: best.ids, planB: c.ids, agent, samples: 40 * k });
     const top = rows.map((x, i) => ({ x, r: cells[i][j] })).sort((a, b) => b.r.rate - a.r.rate)[0];
     const better = top.x !== best && top.r.lo > cells[0][j].rate ? { lead: names(mine, top.x.ids.slice(0, lead)), back: names(mine, top.x.ids.slice(lead)), result: top.r } : null;
     return { foeLead: names(foe, c.ids.slice(0, lead)), share: c.n / foeN, result: cells[0][j], value: r.value, me: r.me.slice(0, 3), foe: r.foe.slice(0, 3), better };
@@ -112,7 +112,8 @@ export async function gameplan(e: Engine, format: string, mine: Team, foe: Team,
   const reply = rows.map((x, i) => ({ x, r: cells[i][wj] })).sort((a, b) => b.r.rate - a.r.rate)[0];
   const row = (x: (typeof cand)[number], r = of(x.m!)): PlanRow => ({ lead: names(mine, x.ids.slice(0, lead)), back: names(mine, x.ids.slice(lead)), ids: x.ids, result: r });
   const overall = of(base), br = of(fresh);
-  const ow = overall.rate;
+  const known = cells[0][wj]?.rate ?? br.rate;
+  const verdict = br.rate >= 0.55 ? (known >= 0.45 ? 'Du bist im Vorteil' : 'Im Vorteil, solange der Gegner den Plan nicht kennt') : br.rate > 0.47 ? 'Offenes Duell' : br.rate > 0.4 ? 'Leichter Nachteil für dich' : 'Schweres Duell';
   const rules: Gameplan['rules'] = [];
   for (const x of openings) {
     const a = x.me[0];
@@ -133,7 +134,7 @@ export async function gameplan(e: Engine, format: string, mine: Team, foe: Team,
   tick(1, 'Fertig');
   return {
     format, games, agent: 'search', ms: Date.now() - t0, created: Date.now(), mine, foe, foeType: archetype(f, foe), myType: archetype(f, mine), overall,
-    verdict: ow >= 0.58 ? 'Du bist klar im Vorteil' : ow >= 0.53 ? 'Leichter Vorteil für dich' : ow > 0.47 ? 'Offenes Duell' : ow > 0.42 ? 'Leichter Nachteil für dich' : 'Schweres Duell',
+verdict,
     best: row(best, br), alternatives: alt.map((x) => row(x)), foePlans: foePlans.slice(0, 5).map((x) => ({ lead: names(foe, x.ids.slice(0, lead)), back: names(foe, x.ids.slice(lead)), ids: x.ids, share: x.n / foeN, result: rate(x.w, x.n) })),
     matrix: { own: rows.map((r) => r.ids), foe: cols.map((c) => c.ids), cells }, openings, threats, carriers, targets, damage,
     bo3: { independent: p * p * (3 - 2 * p), adapted: cells[0][wj] ?? br, adaptedPlan: cols[wj] ? names(foe, cols[wj].ids) : [], answer: reply && reply.x !== best ? row(reply.x, reply.r) : null }, rules, warnings,

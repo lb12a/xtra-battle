@@ -40,5 +40,8 @@ export async function survival(e: Engine, format: string, attacker: PSet, defend
     }
     return null;
   }));
-  return { now: 1 - now.koChance, move: mv.name, stat, tested: ds.length * 240 + 600, options: rows.filter((x) => x !== null).sort((a, b) => a.total - b.total).slice(0, 6) };
+  // More defence only counts if it saves HP points.
+  let least = Infinity;
+  const useful = rows.filter((x) => x !== null).filter((x) => x.hp < least && ((least = x.hp), true));
+  return { now: 1 - now.koChance, move: mv.name, stat, tested: ds.length * 240 + 600, options: useful.sort((a, b) => a.total - b.total).slice(0, 6) };
 }

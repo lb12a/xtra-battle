@@ -10,7 +10,7 @@ use pikapro::stats::calc_stat;
 use pikapro::{Battle, BattleRng, Choice, Format, Investment, Request, Seed, StatSystem};
 use pikapro_data::{MoveCategory, Nature, Stat, Stats};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Hash)]
 pub struct SearchCfg {
     pub own: usize,
     pub foe: usize,
@@ -22,9 +22,13 @@ pub struct SearchCfg {
     pub screen: usize,
     /// How often plans left out may come back as a better answer.
     pub oracle: usize,
+    /// Turns played ahead for each pairing of the remaining plans, and how
+    /// many times.
+    pub ahead: u16,
+    pub reps: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Hash)]
 pub enum Kind {
     Random,
     Greedy,
@@ -39,14 +43,23 @@ pub struct Agent<'a> {
 }
 
 pub fn kind_by_name(name: &str) -> Option<Kind> {
-    let s = |own, foe, first, refine, depth, preview, screen, oracle| Kind::Search(SearchCfg { own, foe, first, refine, depth, preview, screen, oracle });
+    if let Some((base, x)) = name.split_once('+') {
+        let (a, r) = x.split_once('x')?;
+        let Kind::Search(mut c) = kind_by_name(base)? else { return None };
+        (c.ahead, c.reps) = (a.parse().ok()?, r.parse().ok()?);
+        return Some(Kind::Search(c));
+    }
+    // Playing the remaining plans out to the end twice is worth about five
+    // points; racing many variants does without, decisions do not.
+    let s = |own, foe, first, refine, depth, preview, screen, oracle, reps| Kind::Search(SearchCfg { own, foe, first, refine, depth, preview, screen, oracle, ahead: 99, reps });
     Some(match name {
         "random" => Kind::Random,
         "greedy" => Kind::Greedy,
         "heuristic" => Kind::Heuristic,
-        "search-fast" => s(5, 5, 1, 0, 0, 8, 4, 3),
-        "search" => s(7, 7, 1, 1, 0, 12, 6, 5),
-        "search-deep" => s(9, 9, 1, 3, 1, 16, 8, 8),
+        "search-fast" => s(5, 5, 1, 0, 0, 8, 4, 3, 0),
+        "search-check" => s(5, 5, 1, 0, 0, 8, 4, 3, 2),
+        "search" => s(7, 7, 1, 1, 0, 12, 6, 5, 2),
+        "search-deep" => s(9, 9, 1, 3, 1, 16, 8, 8, 6),
         _ => return None,
     })
 }
@@ -436,6 +449,29 @@ pub fn preview(a: &Agent<'_>, pb: &Battle, side: SideId, cfg: &SearchCfg, rng: &
         }
         rows.extend(gx);
         cols.extend(gy);
+    }
+    if cfg.reps > 0 {
+        let mut m = Vec::with_capacity(rows.len() * cols.len());
+        for &x in &rows {
+            for &y in &cols {
+                let mut sum = at(x, y, rng);
+                for _ in 0..cfg.reps {
+                    let mut b = pb.fork(Seed::fast(rng.next_u32() as u64));
+                    let _ = b.submit(side, Choice::team(own[x].ids()));
+                    let _ = b.submit(side.foe(), Choice::team(foe[y].ids()));
+                    let mut guard = 0;
+                    while !b.is_over() && b.turn() <= cfg.ahead && guard < 400 {
+                        step_quick(a, &mut b, 0.3, rng);
+                        guard += 1;
+                    }
+                    settle(a, &mut b, rng);
+                    let v = eval_state(a, &b);
+                    sum += if side == SideId::P1 { v } else { 1.0 - v };
+                }
+                m.push(sum / (1 + cfg.reps) as f32);
+            }
+        }
+        (px, py, value) = solve(&m, rows.len(), cols.len(), 300);
     }
     let pick = |ix: &[usize], pl: &[Plan], p: &[f32]| ix.iter().zip(p).map(|(&i, &q)| (pl[i], q)).filter(|x| x.1 > 0.02).collect::<Vec<_>>();
     Preview { own: pick(&rows, own, &px), foe: pick(&cols, foe, &py), value }

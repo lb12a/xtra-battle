@@ -19,11 +19,11 @@ import { describe, OPS, propose, type Proposal, type Weakness, type World } from
 import { cellOf, merge, paired, played, promotionZ, rateOf, score, tail, wilson, type Cell, type Score } from './stats.ts';
 import { Bandit, features, Surrogate } from './surrogate.ts';
 
-export interface LabConfig { agent: AgentSpec; finalAgent: AgentSpec; perGeneration: number; blocks: number; alpha: number; minGain: number; seed: number }
+export interface LabConfig { agent: AgentSpec; checkAgent: AgentSpec; finalAgent: AgentSpec; perGeneration: number; blocks: number; alpha: number; minGain: number; seed: number }
 /** Percentage points, German style. */
 const pp = (x: number): string => (100 * x).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-export const LAB_DEFAULTS: LabConfig = { agent: 'search-fast', finalAgent: 'search', perGeneration: 36, blocks: 20, alpha: 0.1, minGain: 0, seed: 1 };
+export const LAB_DEFAULTS: LabConfig = { agent: 'search-fast', checkAgent: 'search-check', finalAgent: 'search', perGeneration: 36, blocks: 20, alpha: 0.1, minGain: 0, seed: 1 };
 
 interface IslandDef { name: string; goal: string; ops: [string, number][]; elite: boolean; model: number }
 export const ISLANDS: IslandDef[] = [
@@ -238,7 +238,7 @@ export class Lab {
     for (const [x, to] of need) for (let b = x.block; b < to; b++) byBlock.set(b, [...(byBlock.get(b) ?? []), x]);
     const work = [...byBlock].map(async ([b, xs]) => {
       const ids = this.blockIds(b);
-      const r = await this.fight(xs.map((e) => ({ e, ops: ids })), 4, 1000 * this.epoch + b, this.cfg.agent);
+      const r = await this.fight(xs.map((e) => ({ e, ops: ids })), 8, 1000 * this.epoch + b, this.cfg.agent);
       xs.forEach((x, i) => { for (const m of r[i]) merge(x.cells, m.b, cellOf(m)); });
     });
     const res = await Promise.allSettled(work);
@@ -351,7 +351,7 @@ export class Lab {
       const r = (k + 0.5) / ranked.length;
       this.bandits[x.island].reward(x.op, r > 0.8 && x.diff > 0 ? 1 : r > 0.5 ? 0.35 : 0);
       if (r > 0.6) this.admit(x);
-      if (x.score.games >= 300) this.keep(x);
+      if (x.score.games >= 600) this.keep(x);
       this.record(x, finalists.has(x.hash) ? 'voll' : 'aussortiert');
     }));
     for (let i = 0; i < ISLANDS.length; i++) {
@@ -364,7 +364,7 @@ export class Lab {
 
   /** The most promising team, unless it has been tested against this best. */
   private async challenge(list: Entry[]): Promise<void> {
-    const t = list.filter((x) => x.hash !== this.best.hash && !this.tested.has(`${x.hash}:${this.best.hash}`) && x.score.games >= 600)
+    const t = list.filter((x) => x.hash !== this.best.hash && !this.tested.has(`${x.hash}:${this.best.hash}`) && x.score.games >= 1200)
       .map((x) => { const d = paired(x.cells, this.best.cells, this.weights); return { x, d }; }).filter((q) => q.d.z > 0.9 && q.d.diff > 0.004).sort((a, b) => b.d.z - a.d.z)[0];
     if (!t) { this.stall++; return; }
     // Marked as tested only once it is: a pause in between loses nothing.
@@ -373,7 +373,7 @@ export class Lab {
     // opponents sort out the lucky ones before a real attempt is spent.
     this.phase = 'Kandidat nachmessen';
     const known = this.pool.filter((o) => o.split === 'train').map((o) => o.id);
-    const again = await this.fight([{ e: t.x, ops: known }, { e: this.best, ops: known }], 4, 3_000_000 + ++this.checks, this.cfg.agent);
+    const again = await this.fight([{ e: t.x, ops: known }, { e: this.best, ops: known }], 8, 3_000_000 + ++this.checks, this.cfg.agent);
     const fresh = again.map((ms) => new Map(ms.map((m) => [m.b, cellOf(m)])));
     [t.x, this.best].forEach((x, i) => { for (const [id, c] of fresh[i]) merge(x.cells, id, c); x.score = score(x.cells, this.weights); });
     const f = paired(fresh[0], fresh[1], this.weights), now = paired(t.x.cells, this.best.cells, this.weights);
@@ -388,7 +388,7 @@ export class Lab {
     // Success is judged twice, after 24 and 72 games per opponent. In between
     // a test only ends early when there is nothing left to hope for.
     for (let r = 1; r <= 9 && !won; r++) {
-      const res = await this.fight([{ e: t.x, ops: ids }, { e: this.best, ops: ids }], 8, 5_000_000 + this.checks * 100 + r, this.cfg.agent);
+      const res = await this.fight([{ e: t.x, ops: ids }, { e: this.best, ops: ids }], 8, 5_000_000 + this.checks * 100 + r, this.cfg.checkAgent);
       for (const m of res[0]) merge(a, m.b, cellOf(m));
       for (const m of res[1]) merge(b, m.b, cellOf(m));
       d = paired(a, b, this.weights);
@@ -423,7 +423,7 @@ export class Lab {
     if (ids.length < 10) return;
     const xs = [this.best, this.origin, ...(old && old !== this.origin ? [old] : [])];
     const cells = xs.map(() => new Map<number, Cell>());
-    const r = await this.fight(xs.map((e) => ({ e, ops: ids })), 10, 9_000_000 + this.gen, this.cfg.finalAgent);
+    const r = await this.fight(xs.map((e) => ({ e, ops: ids })), 20, 9_000_000 + this.gen, this.cfg.finalAgent);
     r.forEach((ms, i) => { for (const m of ms) merge(cells[i], m.b, cellOf(m)); });
     const result = (k: number): Holdout => {
       const d = paired(cells[k], cells[1], this.weights);
@@ -446,7 +446,7 @@ export class Lab {
     const by = (a: Entry, b: Entry) => this.lower(a) > this.lower(b);
     put(`art:${archetype(this.f, x.team)}`, by);
     const real = (e: Entry) => { let w = 0, s = 0; for (const [id, c] of e.cells) if (this.byId.get(id)?.category === 'meta') { const q = this.weights.get(id) ?? 0; w += q; s += q * rateOf(c); } return w ? s / w : 0; };
-    if (x.score.games >= 800) {
+    if (x.score.games >= 1600) {
       put('meta', (a, b) => real(a) > real(b));
       put('robust', (a, b) => tail(a.cells, this.weights, 0.2) > tail(b.cells, this.weights, 0.2));
       const rare = (e: Entry) => e.team.filter((s) => (this.world.meta.species.find((m) => m.id === toID(s.species))?.usage ?? 0) < 0.03).length;
@@ -465,7 +465,7 @@ export class Lab {
     if (this.weakHash === this.best.hash && this.gen - this.weakGen < 12) return;
     this.phase = 'Niederlagen auswerten';
     const ids = this.pool.filter((o) => o.split === 'train').map((o) => o.id);
-    const [res] = await this.fight([{ e: this.best, ops: ids }], 4, 7_000_000 + ++this.weakRound, this.cfg.agent, true);
+    const [res] = await this.fight([{ e: this.best, ops: ids }], 8, 7_000_000 + ++this.weakRound, this.cfg.agent, true);
     this.weakHash = this.best.hash; this.weakGen = this.gen;
     const team = this.best.team, W = this.weights;
     const ko = new Map<string, Weakness & { n: number; hp: number; one: number }>(), sp = new Map<string, Weakness & { bad: number; all: number }>(), arch = new Map<string, { w: number; s: number; n: number }>();
@@ -549,7 +549,7 @@ export class Lab {
       const old = this.db.all("SELECT id FROM opponents WHERE run_id=? AND category='adversarial' AND active=1 ORDER BY id DESC LIMIT -1 OFFSET 24", this.runId);
       for (const o of old) this.db.run('UPDATE opponents SET active=0 WHERE id=?', o.id);
       // The strongest unlike teams of this run become opponents too.
-      const elite = [...this.archive.values()].filter((x) => x.score.games >= 800 && x.score.rate > 0.5 && x.team.filter((s) => this.best.team.some((o) => o.species === s.species)).length <= 3).sort((a, b) => this.lower(b) - this.lower(a)).slice(0, 2);
+      const elite = [...this.archive.values()].filter((x) => x.score.games >= 1600 && x.score.rate > 0.5 && x.team.filter((s) => this.best.team.some((o) => o.species === s.species)).length <= 3).sort((a, b) => this.lower(b) - this.lower(a)).slice(0, 2);
       for (const x of elite) this.db.run("INSERT OR IGNORE INTO opponents(format,hash,team,category,split,weight,label,archetype,origin,run_id,created) VALUES(?,?,?,'ai','train',1,?,?,?,?,?)", this.format, x.hash, JSON.stringify(x.team), x.team.slice(0, 3).map((s) => s.species).join(', '), archetype(this.f, x.team), `Im Labor entwickelt: ${Math.round(100 * x.score.rate)} % Siege`, this.runId, Date.now());
       if (added || elite.length) this.loadOpponents();
     });
@@ -566,7 +566,7 @@ export class Lab {
   private async catchUp(): Promise<void> {
     const xs = this.best === this.origin ? [this.best] : [this.best, this.origin];
     const ids = this.pool.filter((o) => o.split === 'train' && !this.best.cells.has(o.id)).map((o) => o.id);
-    const r = await this.fight(xs.map((e) => ({ e, ops: ids })), 4, 1000 * this.epoch + 999, this.cfg.agent);
+    const r = await this.fight(xs.map((e) => ({ e, ops: ids })), 8, 1000 * this.epoch + 999, this.cfg.agent);
     r.forEach((ms, i) => { for (const m of ms) merge(xs[i].cells, m.b, cellOf(m)); xs[i].score = score(xs[i].cells, this.weights); });
   }
 

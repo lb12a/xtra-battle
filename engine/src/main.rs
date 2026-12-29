@@ -20,6 +20,7 @@ use pool::{Job, Pool};
 use search::{Agent, Kind, Plan, Preview};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -34,10 +35,14 @@ fn fail(id: &Value, e: impl std::fmt::Display) {
     emit(&json!({"id": id, "error": e.to_string()}));
 }
 
+/// Team-preview solutions by everything they depend on. Emptied when full.
+type PreviewCache = Arc<Mutex<HashMap<u128, Option<Arc<Preview>>>>>;
+
 struct Shared {
     models: RwLock<HashMap<String, Arc<Model>>>,
     tables: RwLock<HashMap<usize, Arc<info::Tables>>>,
     replay: Mutex<Vec<Sample>>,
+    previews: PreviewCache,
     threads: AtomicUsize,
 }
 
@@ -106,6 +111,16 @@ struct Tally {
     lost_seeds: Vec<u32>,
 }
 
+fn hash64(v: &impl Hash) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    v.hash(&mut h);
+    h.finish()
+}
+
+fn hash128(v: &impl Hash) -> u128 {
+    u128::from(hash64(&(1u8, v))) << 64 | u128::from(hash64(&(2u8, v)))
+}
+
 struct Matchup {
     a: usize,
     b: usize,
@@ -123,6 +138,10 @@ struct EvalJob {
     detail: bool,
     format: Format,
     teams: Vec<Team>,
+    /// Hash of each team's text, and what the rest of a preview depends on.
+    keys: Vec<u64>,
+    base: [u64; 2],
+    cache: PreviewCache,
     matchups: Vec<Matchup>,
     offsets: Vec<u32>,
     total: u32,
@@ -139,7 +158,26 @@ impl EvalJob {
         let m = &self.matchups[mi];
         let ag = [0, 1].map(|i| Agent { kind: self.agents[i].0, model: &self.agents[i].1, t: &self.tables });
         let (ta, tb) = (&self.teams[m.a], &self.teams[m.b]);
-        let pv = m.previews.get_or_init(|| game::previews(&self.format, [ta, tb], [&ag[0], &ag[1]])).as_ref().map_err(Clone::clone)?;
+        let pv = m
+            .previews
+            .get_or_init(|| {
+                let key = |i: usize| hash128(&(self.base[i], self.keys[m.a], self.keys[m.b], i));
+                let known = [0, 1].map(|i| self.cache.lock().unwrap().get(&key(i)).cloned());
+                if let [Some(x), Some(y)] = known {
+                    return Ok([x, y]);
+                }
+                let r = game::previews(&self.format, [ta, tb], [&ag[0], &ag[1]])?;
+                let mut c = self.cache.lock().unwrap();
+                if c.len() > 60_000 {
+                    c.clear();
+                }
+                for (i, p) in r.iter().enumerate() {
+                    c.insert(key(i), p.clone());
+                }
+                Ok(r)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
         let swap = k % 2 == 1;
         let pick = |x: [Option<Plan>; 2]| if swap { [x[1], x[0]] } else { x };
         let s = Setup {
@@ -318,6 +356,9 @@ fn eval_job(sh: &Shared, v: &Value) -> Result<Option<EvalJob>, String> {
         prio: v["prio"].as_i64().unwrap_or(0),
         detail: v["detail"].as_bool().unwrap_or(false),
         tables: sh.tables(&format),
+        keys: v["teams"].as_array().into_iter().flatten().map(|t| hash64(&t.as_str())).collect(),
+        base: [0, 1].map(|i| hash64(&(v["format"].as_str(), agents[i].0, agents[i].1.fingerprint()))),
+        cache: sh.previews.clone(),
         format,
         teams,
         matchups,
@@ -351,6 +392,8 @@ struct TrainJob {
     done: AtomicUsize,
     cancelled: AtomicBool,
     rec: Mutex<(Vec<Vec<Sample>>, Vec<ActSample>, u32)>,
+    /// Four games in a row share a pairing and this solution.
+    previews: Vec<OnceLock<[Option<Arc<Preview>>; 2]>>,
 }
 
 const REPLAY_CAP: usize = 700_000;
@@ -407,19 +450,21 @@ impl Job for TrainJob {
     }
     fn run(&self, k: usize) {
         if !self.cancelled.load(Ordering::Relaxed) {
-            let mut r = pikapro::BattleRng::new(Seed::fast(self.seed.wrapping_add(k as u64 * 7919)));
-            let n = self.teams.len() as u32;
+            let (group, n) = (k / 4, self.teams.len() as u32);
+            let mut r = pikapro::BattleRng::new(Seed::fast(self.seed.wrapping_add(group as u64 * 7919)));
             let (x, y) = (r.random(n) as usize, r.random(n) as usize);
             let a = Agent { kind: self.kind, model: &self.model, t: &self.tables };
             let mut rec = Record::default();
-            // Random plans in a third of the games keep the data broad.
+            // Random plans in a quarter of the games keep the data broad.
             let plan = |r: &mut pikapro::BattleRng, t: &Team| {
                 let f = &self.format;
                 let p = search::plans(t.sets.len(), f.team_preview.brought(t.sets.len()), f.active_per_side());
                 Some(p[r.random(p.len() as u32) as usize])
             };
-            let plans = if k % 3 == 0 { [plan(&mut r, &self.teams[x]), plan(&mut r, &self.teams[y])] } else { [None, None] };
-            let s = Setup { format: &self.format, teams: [&self.teams[x], &self.teams[y]], agents: [&a, &a], seed: self.seed.wrapping_add(k as u64), plans, previews: [None, None], showdown_seed: None };
+            let teams = [&self.teams[x], &self.teams[y]];
+            let previews = self.previews[group].get_or_init(|| game::previews(&self.format, teams, [&a, &a]).unwrap_or_default()).clone();
+            let plans = if k % 4 == 0 { [plan(&mut r, teams[0]), plan(&mut r, teams[1])] } else { [None, None] };
+            let s = Setup { format: &self.format, teams, agents: [&a, &a], seed: self.seed.wrapping_add(k as u64), plans, previews, showdown_seed: None };
             let o = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| game::play(&s, Observer::Record(&mut rec))));
             if matches!(&o, Ok(Ok(o)) if o.finished) {
                 let mut g = self.rec.lock().unwrap();
@@ -755,6 +800,7 @@ fn handle(sh: &Arc<Shared>, pool: &Arc<Pool>, v: Value) -> Result<(), String> {
                 done: AtomicUsize::new(0),
                 cancelled: AtomicBool::new(false),
                 rec: Mutex::default(),
+                previews: (0..v["games"].as_u64().unwrap_or(1000) / 4 + 1).map(|_| OnceLock::new()).collect(),
             }));
         }
         "calc" => task(Box::new(move || {
@@ -795,7 +841,7 @@ fn main() {
             eprintln!("{}", std::backtrace::Backtrace::force_capture());
         }
     }));
-    let sh = Arc::new(Shared { models: RwLock::default(), tables: RwLock::default(), replay: Mutex::default(), threads: AtomicUsize::new(1) });
+    let sh = Arc::new(Shared { models: RwLock::default(), tables: RwLock::default(), replay: Mutex::default(), previews: PreviewCache::default(), threads: AtomicUsize::new(1) });
     for n in ["current", "hand"] {
         sh.models.write().unwrap().insert(n.into(), Arc::new(Model::hand()));
     }

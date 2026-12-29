@@ -18,6 +18,18 @@ pub struct Model {
     pub pol: [f32; N_ACT],
 }
 
+impl Model {
+    /// Equal weights, equal number.
+    pub fn fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        for x in self.w.iter().chain(&self.pol) {
+            x.to_bits().hash(&mut h);
+        }
+        h.finish()
+    }
+}
+
 const O_B1: usize = N_MON * H1;
 const O_W2: usize = O_B1 + H1;
 const O_B2: usize = O_W2 + IN2 * H2;
