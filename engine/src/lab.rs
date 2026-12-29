@@ -5,6 +5,7 @@ use pikapro::event::DamageSource;
 use pikapro::format::{Clauses, TeamPreview};
 use pikapro::state::{MoveSlot, PokemonState, SideId, Status, Terrain, Volatiles, Weather};
 use pikapro::{Battle, BattleEvent, BattleOptions, Choice, Format, GameType, Gimmick, PokemonSet, Seed, SlotAction, Target, Team};
+use pikapro_data::gen9::abilities::NO_ABILITY;
 use pikapro_data::gen9::moves as m;
 use pikapro_data::{MoveId, Stat};
 use serde_json::{Value, json};
@@ -47,7 +48,9 @@ pub fn calc(format: &Format, a: &PokemonSet, d: &PokemonSet, mv: MoveId, o: &Val
     let spread = o["spread"].as_bool().unwrap_or(false) && f.game_type == GameType::Doubles;
     let foes = if spread { vec![d.clone(), d.clone()] } else { vec![d.clone()] };
     let mut b = Battle::new(f.clone(), [Team::new(vec![a.clone()]), Team::new(foes)], BattleOptions::new(Seed::fast(9))).map_err(|e| e.to_string())?;
-    let answer = if matches!(mv, m::SUCKER_PUNCH | m::THUNDERCLAP | m::UPPER_HAND) { m::TACKLE } else { m::SPLASH };
+    // The defender flinches, so nothing it does changes the damage. Its choice
+    // still counts for moves that ask whether an attack is coming.
+    let answer = if mv == m::UPPER_HAND { m::QUICK_ATTACK } else { m::DREAM_EATER };
     let slot = |id| MoveSlot { id, pp: 20, max_pp: 20, disabled: false, target: None };
     b.edit_state(|st| {
         for (s, ids) in [(0usize, vec![m::SPLASH, mv]), (1, vec![m::SPLASH, answer])] {
@@ -57,6 +60,13 @@ pub fn calc(format: &Format, a: &PokemonSet, d: &PokemonSet, mv: MoveId, o: &Val
                     p.moves.push(slot(*id));
                 }
                 (p.stats[Stat::Hp], p.hp) = (POOL, POOL);
+                // The first turn only brings out Mega forms; other items wait,
+                // or a Choice item would lock its holder into Splash.
+                if p.can_mega_evo.is_none() {
+                    p.item = None;
+                }
+                // Nobody moves on that turn: Libero or Protean would be spent.
+                p.volatiles.set(Volatiles::FLINCH);
             }
         }
     });
@@ -93,13 +103,22 @@ pub fn calc(format: &Format, a: &PokemonSet, d: &PokemonSet, mv: MoveId, o: &Val
     let ahp = o["attackerHp"].as_f64().unwrap_or(1.0).clamp(0.01, 1.0);
     b.edit_state(|st| {
         for s in 0..2 {
-            for p in st.sides[s].team.iter_mut() {
+            for (k, p) in st.sides[s].team.iter_mut().enumerate() {
                 boosts(&o[if s == 0 { "boostsA" } else { "boostsD" }], p);
                 p.active_move_actions = 0;
                 p.active_turns = 0;
                 let (item, ab) = if s == 0 { (a.item, p.ability) } else { (d.item, p.ability) };
                 p.item = item;
-                p.ability = ab;
+                // The second target only stands there for the spread penalty.
+                p.ability = if k == 1 { NO_ABILITY } else { ab };
+                p.volatile_counters.ability_state.choice_lock = None;
+                p.volatile_counters.move_last_turn = Default::default();
+                for q in p.moves.iter_mut() {
+                    q.disabled = false;
+                }
+                if s == 1 {
+                    p.volatiles.set(Volatiles::FLINCH);
+                }
                 (p.stats[Stat::Hp], p.hp) = (POOL, if s == 0 { (POOL as f64 * ahp) as u16 } else if full { POOL } else { POOL - 1 });
             }
         }

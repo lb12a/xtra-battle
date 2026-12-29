@@ -120,7 +120,8 @@ export const API: Record<string, (app: App, p: P) => any> = {
   /** Fills up a team around the given Pokémon; they start fully locked. */
   'teams.complete': (app, p) => {
     const f = p.format ?? defaultFormat(app.db), given = importTeam(str(p.text, 'Text', 20000), f).team, s = scout(app.db, f, given.map((x) => ({ ...x, moves: x.moves })));
-    const team = s.team.map((x) => given.find((g) => g.species === x.species && g.item && g.ability && g.moves.length === 4) ?? x), bad = loadFormat(f).validate(team);
+    // What was given stays; nature and points are filled in when missing.
+    const team = s.team, bad = loadFormat(f).validate(team);
     return { team, problems: bad, added: s.added, constraints: normalise({ locks: team.map((x) => { const g = given.find((q) => q.species === x.species); return g ? { species: true, item: !!g.item, ability: !!g.ability, nature: false, points: false, moves: g.moves } : freeLock(); }) }, team) };
   },
   'teams.measure': (app, p) => {
