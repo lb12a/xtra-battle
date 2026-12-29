@@ -68,6 +68,9 @@ export function resetDex(): void { dexP = null; dexNow = null; }
 export function loadDex(): Promise<Dex> { return (dexP ??= api('dex').then((d) => (dexNow = { ...d, by: new Map(d.species.map((s: any) => [s.name, s])), move: new Map(d.moves.map((m: any) => [m.name, m])) }))); }
 export function useDex(): Dex | null { const [d, set] = useState(dexNow); useEffect(() => { if (!d) loadDex().then(set).catch((e) => toast(e.message, true)); }, []); return d; }
 
+/** One side's choice for a turn, in words. */
+export const act = (a: any[] | undefined) => (a ?? []).filter((x) => x.t !== 'pass').map((x) => (x.t === 'switch' ? (x.user ? `${x.user} raus, ${x.to} rein` : `${x.to} kommt rein`) : `${x.user}${x.mega ? ' (Mega)' : ''}: ${x.move}${x.target ? ` auf ${x.target.name}` : ''}`)).join('; ');
+
 // ---- parts
 type C = { children?: ComponentChildren };
 export const Page = ({ title, sub, actions, children }: C & { title: string; sub?: ComponentChildren; actions?: ComponentChildren }) => <div class="page"><div class="head"><div><h1>{title}</h1>{sub && <p>{sub}</p>}</div><div class="row">{actions}</div></div>{children}</div>;
@@ -83,8 +86,8 @@ export const Fact = ({ k, children }: C & { k: string }) => <div><dt>{k}</dt><dd
 /** A win rate is never shown without its uncertainty: band = 95 %, line = 50 %. */
 export function Rate({ r, se, lo, hi, d = 1, mark }: { r: number; se?: number; lo?: number; hi?: number; d?: number; mark?: number }) {
   const a = Math.max(0, lo ?? r - 1.96 * (se ?? 0)), b = Math.min(1, hi ?? r + 1.96 * (se ?? 0)), x = (v: number) => `${(100 * v).toFixed(2)}%`;
-  const c = a > 0.5 ? 'var(--win)' : b < 0.5 ? 'var(--lose)' : 'var(--even)';
-  return <div class="rate" title={`95-%-Bereich: ${pc(a)} bis ${pc(b)}`}><svg aria-hidden="true"><line x1="0" x2="100%" y1="8" y2="8" stroke="var(--line)" stroke-width="2" /><line x1="50%" x2="50%" y1="1" y2="15" stroke="var(--faint)" />{mark !== undefined && <line x1={x(mark)} x2={x(mark)} y1="2" y2="14" stroke="var(--lose)" stroke-width="2" />}<line x1={x(a)} x2={x(b)} y1="8" y2="8" stroke={c} stroke-width="7" opacity=".38" stroke-linecap="round" /><circle cx={x(r)} cy="8" r="4.5" fill={c} /></svg><span class="num">{pc(r, d)} <span class="dim small">±{nf(50 * (b - a), 1)}</span></span></div>;
+  const c = a > 0.5 ? 'var(--winm)' : b < 0.5 ? 'var(--losem)' : 'var(--even)';
+  return <div class="rate" title={`95-%-Bereich: ${pc(a)} bis ${pc(b)}`}><svg aria-hidden="true"><line x1="0" x2="100%" y1="8" y2="8" stroke="var(--line)" stroke-width="2" /><line x1="50%" x2="50%" y1="1" y2="15" stroke="var(--faint)" />{mark !== undefined && <line x1={x(mark)} x2={x(mark)} y1="2" y2="14" stroke="var(--ink)" stroke-width="2" />}<line x1={x(a)} x2={x(b)} y1="8" y2="8" stroke={c} stroke-width="7" opacity=".38" stroke-linecap="round" /><circle cx={x(r)} cy="8" r="4.5" fill={c} /></svg><span class="num">{pc(r, d)} <span class="dim small">±{nf(50 * (b - a), 1)}</span></span></div>;
 }
 
 export function Line({ data, y, band, label, from, to, h = 170 }: { data: any[]; y: [string, string, string][]; band?: string; label: (d: any) => string; from?: number; to?: number; h?: number }) {

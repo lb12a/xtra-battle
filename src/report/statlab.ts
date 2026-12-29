@@ -29,7 +29,7 @@ export async function survival(e: Engine, format: string, attacker: PSet, defend
   const calc = (hp: number, d: number, samples: number) => e.send({ op: 'calc', format, attacker: pack([attacker]), defender: pack([{ ...defender, points: { ...defender.points, hp, [stat]: d } }]), move, samples, opts });
   const now = await calc(defender.points.hp, defender.points[stat], 600);
   const ds: number[] = [];
-  for (let d = 0; d <= max; d += unit) ds.push(d);
+  for (let d = 0; d <= Math.min(max, room); d += unit) ds.push(d);
   // Damage does not depend on HP, so one run per defence value is enough.
   const rows = await Promise.all(ds.map(async (d) => {
     const r = await calc(0, d, 240), n = r.rolls.reduce((s: number, x: number[]) => s + x[1], 0);

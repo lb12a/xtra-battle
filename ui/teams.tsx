@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { api, Btn, clock, copy, day, download, Empty, Err, Fact, go, KEYS, live, Mon, Names, nf, Page, Panel, pc, Progress, pts, Rate, span, STAT, Tabs, TeamView, toast, Type, useAct, useCall, useDex, useLive, useTopic, Wait, when, type Dex } from './lib.tsx';
+import { api, Btn, clock, copy, download, Empty, Err, Fact, go, KEYS, Mon, Names, nf, Page, Panel, pc, pts, Rate, span, STAT, Tabs, TeamView, toast, useAct, useCall, useDex, useLive, useTopic, Wait, when, type Dex } from './lib.tsx';
 
 export function Dashboard() {
   const L = useLive(), { data: teams, reload } = useCall<any[]>('teams.list'), { data: src } = useCall('meta.sources'), { data: rep } = useCall('meta.report'), dex = useDex(), lab = L.lab?.lab;
@@ -32,7 +32,7 @@ export function TeamDetail({ id }: { id: number }) {
   useTopic('version', reload); useEffect(() => { if (t) { setName(t.name); setNotes(t.notes); } }, [t?.id, t?.name, t?.notes]);
   if (!t) return <Page title="Team"><Err text={error} />{!error && <Wait />}</Page>;
   const other = t.history.find((v: any) => v.id === sel) ?? t.history.find((v: any) => v.id !== t.current);
-  return <Page title={t.name} sub={`${t.archetype}. ${live.lab ? '' : ''}Format: ${dex?.profile.name ?? t.format}`} actions={<><Btn onClick={() => go(`bauen/${id}`)}>Bearbeiten</Btn><Btn onClick={() => go(`sperren/${id}`)}>Sperren</Btn><Btn main onClick={() => go(`optimieren/${id}`)}>Optimieren</Btn></>}>
+  return <Page title={t.name} sub={`${t.archetype}, ${(dex?.profile.name ?? t.format).replace('[Gen 9 Champions] ', 'Pokémon Champions ')}`} actions={<><Btn onClick={() => go(`bauen/${id}`)}>Bearbeiten</Btn><Btn onClick={() => go(`sperren/${id}`)}>Sperren</Btn><Btn main onClick={() => go(`optimieren/${id}`)}>Optimieren</Btn></>}>
     {t.problems.map((p: string) => <Err key={p} text={p} />)}<Tabs value={tab} set={setTab} items={[['team', 'Team'], ['versions', `Versionen (${t.history.length})`], ['compare', 'Vergleichen'], ['export', 'Export'], ['more', 'Name und Notizen']]} />
     {tab === 'team' && <TeamView team={t.team} dex={dex} />}
     {tab === 'versions' && <Panel><div class="scroll"><table><thead><tr><th>Version</th><th>Erstellt</th><th>Unterschied zur aktuellen</th><th>Beleg</th><th /></tr></thead><tbody>{t.history.map((v: any) => <tr key={v.id}><td><b>{v.label}</b></td><td class="num">{when(v.created)}</td><td style="min-width:260px">{v.id === t.current ? <span class="tag">Aktuell</span> : v.change}</td><td class="num">{v.stats?.diff !== undefined ? `${pts(v.stats.diff)} Punkte, ${nf(v.stats.games)} Partien` : ''}</td><td>{v.id !== t.current && <Btn tiny disabled={busy || !!v.blocked} title={v.blocked ?? ''} onClick={() => act(async () => { await api('teams.use', { id, version: v.id }); toast(`Version „${v.label}“ ist jetzt aktuell.`); reload(); })}>Übernehmen</Btn>}</td></tr>)}</tbody></table></div>
@@ -106,4 +106,3 @@ export function Optimize({ id }: { id?: number }) {
       <div class="col gap-l"><Panel title="Was fest bleibt" side={<Btn tiny onClick={() => go(`sperren/${t.id}`)}>Ändern</Btn>}>{!locks.length ? <p class="dim">Nichts ist gesperrt. Das Labor darf alle sechs Pokémon ersetzen.</p> : locks.map(({ s, l }: any) => <p key={s.species}><b>{s.species}</b>: {[l.item && s.item, l.ability && s.ability, l.nature && s.nature, l.points && 'Punkte', ...l.moves].filter(Boolean).join(', ') || 'nur das Pokémon'}</p>)}</Panel>
         <Panel title="So arbeitet das Labor"><p>Sechs Inseln verfolgen verschiedene Ideen, vom Feinschliff bis zum Umbau mit drei neuen Pokémon.</p><p>Ein Lernmodell merkt sich, welche Pokémon, Sets und Kombinationen gewinnen. Bleibt der Fortschritt aus, wird die Suche mutiger.</p><p>Aus Niederlagen entstehen gezielte Gegenmaßnahmen, und gezüchtete Gegner greifen Schwachstellen an.</p></Panel></div></div></Page>;
 }
-export { nf };

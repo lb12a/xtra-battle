@@ -1,7 +1,7 @@
 // Permitted public sources. A provider either returns checked rows or throws;
 // nothing it returns can replace good data with an empty result.
 import { loadFormat, pointsUsed, type FormatData } from '../core/formats.ts';
-import { Teams, toID } from '../core/ps.ts';
+import { toID } from '../core/ps.ts';
 import { importTeam, speciesKey, teamHash } from '../core/team.ts';
 import { STATS, type PSet, type Spread, type Team } from '../core/types.ts';
 import { hash32 } from '../core/rng.ts';

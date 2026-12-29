@@ -20,6 +20,9 @@ import { cellOf, merge, paired, played, promotionZ, rateOf, score, tail, wilson,
 import { Bandit, features, Surrogate } from './surrogate.ts';
 
 export interface LabConfig { agent: AgentSpec; finalAgent: AgentSpec; perGeneration: number; blocks: number; alpha: number; minGain: number; seed: number }
+/** Percentage points, German style. */
+const pp = (x: number): string => (100 * x).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
 export const LAB_DEFAULTS: LabConfig = { agent: 'search-fast', finalAgent: 'search', perGeneration: 36, blocks: 20, alpha: 0.1, minGain: 0, seed: 1 };
 
 interface IslandDef { name: string; goal: string; ops: [string, number][]; elite: boolean; model: number }
@@ -367,7 +370,7 @@ export class Lab {
     const ids = this.pool.filter((o) => o.split === 'select' && REAL.includes(o.category)).map((o) => o.id);
     const a = new Map<number, Cell>(), b = new Map<number, Cell>();
     let d = { diff: 0, se: 1, n: 0, z: 0 };
-    const rounds = 5;
+    const rounds = 3;
     for (let r = 0; r < rounds; r++) {
       const res = await this.fight([{ e: t.x, ops: ids }, { e: this.best, ops: ids }], 8, 5_000_000 + this.attempts * 100 + r + this.promotions * 100_000, this.cfg.agent);
       for (const m of res[0]) merge(a, m.b, cellOf(m));
@@ -386,12 +389,12 @@ export class Lab {
       this.islandBandit.reward(ISLANDS[t.x.island].name, 1); this.bandits[t.x.island].reward(t.x.op, 1);
       this.heat = 1; this.stall = 0; this.attempts = 0;
       this.record(t.x, 'best');
-      this.onEvent('best', `Neues bestes Team: ${(100 * d.diff).toFixed(1)} Prozentpunkte besser auf ${ids.length} getrennten Gegnern (${sa.games} Partien). ${data.change}`, { ...data, team: t.x.team, island: ISLANDS[t.x.island].name, op: OPS[t.x.op] ?? t.x.op });
+      this.onEvent('best', `Neues bestes Team: ${pp(d.diff)} Prozentpunkte besser auf ${ids.length} getrennten Gegnern (${sa.games.toLocaleString('de-DE')} Partien). ${data.change}`, { ...data, team: t.x.team, island: ISLANDS[t.x.island].name, op: OPS[t.x.op] ?? t.x.op });
       await this.finalTest(old);
     } else {
       this.stall++;
       this.record(t.x, 'geprüft');
-      this.onEvent('test', `Nicht übernommen: ${(100 * d.diff).toFixed(1)} Prozentpunkte Unterschied reichen nicht als Beleg (${sa.games} Partien). ${data.change}`, data);
+      this.onEvent('test', `Nicht übernommen: ${pp(d.diff)} Prozentpunkte Unterschied reichen nicht als Beleg (${sa.games.toLocaleString('de-DE')} Partien). ${data.change}`, data);
     }
   }
 
@@ -412,7 +415,7 @@ export class Lab {
       if (back.z < -2) {
         this.best = old; this.promotions--;
         this.holdout = null;
-        this.onEvent('rollback', `Zurückgenommen: Im Endtest war das neue Team ${(-100 * back.diff).toFixed(1)} Prozentpunkte schlechter als das vorige.`, {});
+        this.onEvent('rollback', `Zurückgenommen: Im Endtest war das neue Team ${pp(-back.diff)} Prozentpunkte schlechter als das vorige.`, {});
       }
     }
   }

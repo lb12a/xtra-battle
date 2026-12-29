@@ -2,7 +2,7 @@
 // below trust their callers.
 import fs from 'node:fs';
 import path from 'node:path';
-import { Store, zip, unzip } from '../core/db.ts';
+import { Store, zip } from '../core/db.ts';
 import { listFormats, loadFormat, megaOf, profileOf, statOf } from '../core/formats.ts';
 import { freeLock, normalise, violations } from '../core/locks.ts';
 import { Dex, SHOWDOWN_COMMIT, toID } from '../core/ps.ts';
@@ -265,4 +265,3 @@ export const API: Record<string, (app: App, p: P) => any> = {
   'data.export': (app) => ({ json: JSON.stringify({ app: 'xtrabattle', v: 1, at: Date.now(), teams: listTeams(app.db).map((t) => ({ name: t.name, format: t.format, notes: t.notes, team: t.team, constraints: t.constraints, versions: app.db.all('SELECT label, source, team, stats, created FROM versions WHERE team_id=? ORDER BY id', t.id).map((v) => ({ ...v, team: JSON.parse(v.team) })) })) }) }),
   'data.import': (app, p) => { const j = JSON.parse(str(p.json, 'Datei', 40_000_000)); const list = j.app === 'xtrabattle' ? j.teams ?? [j] : null; if (!Array.isArray(list)) throw new Error('Das ist keine Sicherung dieses Programms.'); return { ids: list.map((t: any) => createTeam(app.db, String(t.name ?? 'Import'), String(t.format), teamIn(t.team, t.format), 'import', t.constraints)) }; },
 };
-export { unzip };

@@ -38,6 +38,9 @@ const gov = new Governor(db, e), runs = new Runs(db, e, gov);
 const app = { db, e, gov, runs, send, started: Date.now() };
 runs.onChange = (k, d) => send(k, { ...d, state: runs.state });
 gov.start();
+// Picks up where the last session ended, without starting to work by itself.
+const open = db.get("SELECT id FROM runs WHERE state='paused' AND checkpoint IS NOT NULL ORDER BY updated DESC LIMIT 1");
+if (open) { try { runs.open(open.id); } catch (err) { console.error('Letzter Lauf:', (err as Error).message); } }
 
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.map': 'application/json' };
 const hosts = new Set([`${HOST}:${PORT}`, `localhost:${PORT}`]);

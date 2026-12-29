@@ -63,8 +63,10 @@ export function metaReport(db: Store, format: string): MetaReport {
   const W = list.reduce((a, t) => a + t.quality, 0) || 1;
   const tour = list.filter((t) => t.source === 'limitless');
   const last = Math.max(0, ...tour.map((t) => t.date));
-  // A young format has no fourteen days behind it yet: compare its halves.
-  const cut = last - Math.min(14 * DAY, (last - Math.min(last, ...tour.map((t) => t.date))) / 2);
+  // The last fourteen days against everything before. A young format has too
+  // little before: then its later teams against its earlier ones.
+  const days = tour.map((t) => t.date).sort((a, b) => a - b), fits = (c: number) => { const o = days.filter((d) => d <= c).length; return o >= 40 && days.length - o >= 40; };
+  const cut = [last - 14 * DAY, days[Math.floor(days.length / 2) - 1] ?? 0, (days[Math.floor(days.length / 2)] ?? 0) - 1].find(fits) ?? 0;
   const young = tour.filter((t) => t.date > cut), old = tour.filter((t) => t.date <= cut);
   const ladder = new Map<string, number>();
   for (const l of lad) for (const s of l.species.split('+')) add(ladder, s, 1);

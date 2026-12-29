@@ -53,14 +53,19 @@ export function rebuildPool(db: Store, format: string): { total: number; train: 
   // Teams that share five of six Pokémon stay in one split, so a holdout
   // team is never a near copy of a training team.
   const keys = [...groups].sort((a, b) => b[1].reduce((s, t) => s + t.quality, 0) - a[1].reduce((s, t) => s + t.quality, 0));
-  const families: { sp: Set<string>; id: string }[] = [];
+  const families: { sp: Set<string>; split: Split }[] = [];
+  // A group once given is kept: new data must never move a team that runs
+  // have trained on into the final test.
+  const before = new Map(db.all("SELECT team, split FROM opponents WHERE format=? AND category NOT IN ('ai','adversarial','random') ORDER BY id DESC", format).map((r) => [speciesKey(JSON.parse(r.team)), r.split as Split]));
   const rows: any[] = [];
   for (const [key, ts] of keys) {
     const sp = key.split('+');
     let fam = families.find((x) => sp.filter((s) => x.sp.has(s)).length >= f.profile.teamSize - 1);
-    if (!fam) families.push((fam = { sp: new Set(sp), id: key }));
-    const h = hash32(`split:${fam.id}`) % 100;
-    const split: Split = h < 56 ? 'train' : h < 78 ? 'select' : 'holdout';
+    // Decisions need many different opponents more than many games against each:
+    // measured, the spread between opponents is twice the noise of the games.
+    const h = hash32(`split:${key}`) % 100;
+    if (!fam) families.push((fam = { sp: new Set(sp), split: before.get(key) ?? (h < 42 ? 'train' : h < 78 ? 'select' : 'holdout') }));
+    const split = fam.split;
     const best = [...ts].sort((a, b) => b.quality - a.quality);
     const weight = ts.reduce((s, t) => s + t.quality, 0);
     const rare = sp.filter((s) => (usage.get(s) ?? 0) < 0.03).length;

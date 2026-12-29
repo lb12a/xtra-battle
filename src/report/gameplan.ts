@@ -1,8 +1,7 @@
 // A plan for one matchup, from battles played for exactly this pairing.
 // Every number is a count of finished simulations; every sentence is built
 // from such a number.
-import { megaOf } from '../core/formats.ts';
-import { loadFormat } from '../core/formats.ts';
+import { loadFormat, megaOf } from '../core/formats.ts';
 import { hash32 } from '../core/rng.ts';
 import { pack } from '../core/team.ts';
 import type { Team } from '../core/types.ts';
@@ -32,7 +31,7 @@ const of = (m: MatchupResult) => rate(m.w + m.t / 2, cnt(m));
 const pc = (x: number) => `${Math.round(100 * x)} %`;
 const list = (a: string[]) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} und ${a[a.length - 1]}`);
 
-export const say = (a: Action[]): string => a.filter((x) => x.t !== 'pass').map((x) => (x.t === 'switch' ? `${x.user} geht raus für ${x.to}` : `${x.user}${x.mega ? ' (Mega)' : ''}: ${x.move}${x.target ? ` auf ${x.target.name}` : ''}`)).join('; ');
+export const say = (a: Action[]): string => a.filter((x) => x.t !== 'pass').map((x) => (x.t === 'switch' ? (x.user ? `${x.user} geht raus für ${x.to}` : `${x.to} kommt rein`) : `${x.user}${x.mega ? ' (Mega)' : ''}: ${x.move}${x.target ? ` auf ${x.target.name}` : ''}`)).join('; ');
 
 export async function gameplan(e: Engine, format: string, mine: Team, foe: Team, o: { thorough?: boolean; tick?: (p: number, what: string) => void } = {}): Promise<Gameplan> {
   const f = loadFormat(format), t0 = Date.now(), k = o.thorough ? 3 : 1, tick = o.tick ?? (() => {});
@@ -54,7 +53,7 @@ export async function gameplan(e: Engine, format: string, mine: Team, foe: Team,
   const key = (x: number[]) => [...x.slice(0, lead)].sort((a, b) => a - b).join() + '|' + [...x.slice(lead)].sort((a, b) => a - b).join();
   const own = new Map<string, number[]>();
   for (const [ids] of (base.preview?.[0]?.own ?? []).sort((a, b) => b[1] - a[1])) own.set(key(ids), ids);
-  for (const [l, b, n, w] of (base.ownPlans ?? []).sort((a, b) => (b[3] + 1) / (b[2] + 2) - (a[3] + 1) / (a[2] + 2))) if (n >= 2 && own.size < 12) own.set(key([...l, ...b]), [...l, ...b]);
+  for (const [l, b, n] of (base.ownPlans ?? []).sort((a, b) => (b[3] + 1) / (b[2] + 2) - (a[3] + 1) / (a[2] + 2))) if (n >= 2 && own.size < 12) own.set(key([...l, ...b]), [...l, ...b]);
   const foePlans = (base.foePlans ?? []).map(([l, b, n, w]) => ({ ids: [...l, ...b], n, w })).sort((a, b) => b.n - a.n);
   const foeN = foePlans.reduce((s, x) => s + x.n, 0) || 1;
   if (!own.size || !hasPreview) own.set('all', mine.map((_, i) => i).slice(0, f.profile.pick));
