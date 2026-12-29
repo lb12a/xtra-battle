@@ -10,7 +10,8 @@ All 19 pages of the interface, scout, matchup plans, portfolio, replay analysis,
 
 ## Open
 
-* **Other formats.** The registry lists them, but only formats with a stored engine comparison should be trusted. Singles (BSS) needs its own data and comparison before its results mean much.
+* **Singles (BSS M-D).** The engine matches Showdown in 1,500 of 1,500 battles, but no public team lists exist. Opponents come from ladder previews with sets filled in from Smogon usage, and only a few dozen of them. Results there are less reliable, and no network has been trained for it.
+* **Other formats.** The registry lists them, but only formats with a stored engine comparison should be trusted.
 * **Illusion.** The AI sees through Zoroark's disguise.
 * **Best of three.** The plan models game two as the opponent's best answer to the main plan. There is no full search over a set.
 * **Learning from human games.** Replays are read and used as opponent teams and lead statistics. The AI's moves are learned from self-play only.

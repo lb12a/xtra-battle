@@ -18,8 +18,8 @@ Each entry: what was chosen, why, and what was measured.
 
 **8. Playouts at preview.** Playing the remaining plan pairs to the end twice won 54.5 % ± 2.3 against the version without (search) and 55.3 % ± 2.0 with three playouts (search-fast). It is expensive, so racing goes without and decisions use it.
 
-**9. Preview cache and eight games per pairing.** Solving the preview took about 70 % of a four-game pairing. Repeated pairings now run 3 to 14 times faster.
+**9. Preview cache, eight games per pairing, round robin.** Solving the preview took about 70 % of a four-game pairing. Repeated pairings now run 3 to 14 times faster. Games are handed out one per pairing in turn. Before, all threads waited for the preview of the same pairing, the CPU idled at 30 to 50 % and the lab played about 350 games a second instead of 800 to 1,000.
 
-**10. Usage data.** Smogon has no statistics for Regulation M-D yet. Stat Point spreads come from the previous regulation and are labelled as an assumption in the app. Pikalytics disallows its data paths for robots, so it is not used.
+**10. Usage data.** Smogon has no statistics for Regulation M-D yet. Stat Point spreads come from the previous regulation and are labelled as an assumption in the app. Smogon lists Mega forms apart from the base form: usage is added up, spreads are kept per form. Pikalytics disallows its data paths for robots, so it is not used.
 
 **11. Win rates are AI against AI.** Both sides use the same AI. The rate compares teams. It does not promise a ladder rating.

@@ -114,9 +114,18 @@ export const TeamView = ({ team, dex, base }: { team: any[]; dex: Dex | null; ba
 
 /** Choose a saved team or paste one. */
 export function TeamPick({ label, value, set }: { label: string; value: any[] | null; set: (t: any[] | null, name: string) => void }) {
-  const { data } = useCall<any[]>('teams.list'), [mode, setMode] = useState(''), [text, setText] = useState(''), [busy, act] = useAct(), dex = useDex();
+  const { data } = useCall<any[]>('teams.list'), [mode, setMode] = useState(''), [text, setText] = useState(''), [err, setErr] = useState(''), dex = useDex();
+  // Read what was pasted by itself, half a second after the last change.
+  useEffect(() => {
+    if (mode !== 'text') return;
+    set(null, ''); setErr('');
+    if (!text.trim()) return;
+    let off = false;
+    const h = setTimeout(() => api('teams.parse', { text }).then((r) => { if (off) return; if (r.problems.length) setErr(r.problems[0]); else set(r.team, 'Eingefügtes Team'); }).catch((e) => { if (!off) setErr(e.message); }), 500);
+    return () => { off = true; clearTimeout(h); };
+  }, [mode, text]);
   return <Panel title={label}><div class="row"><select aria-label={label} value={mode} onChange={(e) => { const v = e.currentTarget.value; setMode(v); const t = data?.find((x) => String(x.id) === v); set(t ? t.team : null, t?.name ?? ''); }}><option value="">Team wählen</option>{data?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}<option value="text">Teamtext einfügen</option></select></div>
-    {mode === 'text' && <div class="col"><textarea rows={7} value={text} onInput={(e) => setText(e.currentTarget.value)} placeholder="Showdown-Text, JSON oder pokepast.es-Link" /><div class="row"><Btn disabled={!text.trim() || busy} onClick={() => act(async () => { const r = await api('teams.parse', { text }); if (r.problems.length) throw new Error(r.problems[0]); set(r.team, 'Eingefügtes Team'); })}>Team lesen</Btn></div></div>}
+    {mode === 'text' && <div class="col"><textarea rows={7} value={text} onInput={(e) => setText(e.currentTarget.value)} aria-label={`${label}: Teamtext`} placeholder="Showdown-Text, JSON oder pokepast.es-Link" /><Err text={err} /></div>}
     {value && <Names list={value.map((s) => s.species)} dex={dex} />}</Panel>;
 }
 export const copy = async (t: string, what = 'Kopiert.') => { try { await navigator.clipboard.writeText(t); toast(what); } catch { toast('Kopieren ist hier nicht erlaubt. Markiere den Text von Hand.', true); } };

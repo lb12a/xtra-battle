@@ -9,6 +9,8 @@ import type { AgentSpec, Engine, MatchupResult } from '../engine/client.ts';
 import { archetype, ROLE_LABEL, setRoles } from '../meta/archetype.ts';
 import { wilson } from '../opt/stats.ts';
 
+/** "A mit X", "A mit Y" -> "A mit X oder Y" */
+const byUser = (xs: string[]): string[] => { const m = new Map<string, string[]>(); for (const x of xs) { const [u, ...r] = x.split(' mit '); m.set(u, [...(m.get(u) ?? []), r.join(' mit ')]); } return [...m].map(([u, r]) => `${u} mit ${r.join(' oder ')}`); };
 export interface Rate { rate: number; lo: number; hi: number; games: number }
 export interface PlanRow { lead: string[]; back: string[]; ids: number[]; result: Rate; share?: number }
 export interface Action { t: string; user?: string; move?: string; to?: string; target?: { foe: boolean; name: string } | null; mega?: boolean }
@@ -113,14 +115,15 @@ export async function gameplan(e: Engine, format: string, mine: Team, foe: Team,
   const row = (x: (typeof cand)[number], r = of(x.m!)): PlanRow => ({ lead: names(mine, x.ids.slice(0, lead)), back: names(mine, x.ids.slice(lead)), ids: x.ids, result: r });
   const overall = of(base), br = of(fresh);
   const known = cells[0][wj]?.rate ?? br.rate;
-  const verdict = br.rate >= 0.55 ? (known >= 0.45 ? 'Du bist im Vorteil' : 'Im Vorteil, solange der Gegner den Plan nicht kennt') : br.rate > 0.47 ? 'Offenes Duell' : br.rate > 0.4 ? 'Leichter Nachteil für dich' : 'Schweres Duell';
+  // An edge is only called one when the interval leaves 50 % out.
+  const verdict = br.lo > 0.5 ? (known >= 0.45 ? 'Du bist im Vorteil' : 'Im Vorteil, solange der Gegner den Plan nicht kennt') : br.hi >= 0.5 ? 'Offenes Duell' : br.rate > 0.4 ? 'Leichter Nachteil für dich' : 'Schweres Duell';
   const rules: Gameplan['rules'] = [];
   for (const x of openings) {
     const a = x.me[0];
     if (a) rules.push({ when: `Gegner beginnt mit ${list(x.foeLead)} (in ${pc(x.share)} der Partien)`, then: say(a.action), why: `Die Suche wählt das in ${pc(a.p)} der Fälle. ${pc(x.result.rate)} Siege in ${x.result.games} Partien.` });
     if (x.better) rules.push({ when: `Du erwartest ${list(x.foeLead)}`, then: `Beginne besser mit ${list(x.better.lead)}, hinten ${list(x.better.back)}`, why: `${pc(x.better.result.rate)} statt ${pc(x.result.rate)} Siege.` });
   }
-  for (const t of targets.slice(0, 2)) if (t.answers.length) rules.push({ when: `${t.name} ist auf dem Feld`, then: `Zuerst besiegen, am besten durch ${list(t.answers)}`, why: `Es schaltet im Schnitt ${t.perGame.toFixed(1).replace('.', ',')} deiner Pokémon pro Partie aus.` });
+  for (const t of targets.slice(0, 2)) if (t.answers.length) rules.push({ when: `${t.name} ist auf dem Feld`, then: `Zuerst besiegen, am besten durch ${list(byUser(t.answers))}`, why: `Es schaltet im Schnitt ${t.perGame.toFixed(1).replace('.', ',')} deiner Pokémon pro Partie aus.` });
   for (const t of threats.filter((q) => q.oneHit > 0.4).slice(0, 2)) rules.push({ when: `${t.foe} kann ${t.move} einsetzen`, then: `${t.victims[0]} schützen oder auswechseln`, why: `${pc(t.oneHit)} dieser K.o. kommen aus voller KP.` });
   const foeRoles = foe.map((s) => ({ s, r: setRoles(f, s) }));
   const warnings = [

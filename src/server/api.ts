@@ -185,9 +185,10 @@ export const API: Record<string, (app: App, p: P) => any> = {
     const f = p.format ?? defaultFormat(app.db), ts = listTeams(app.db).filter((t) => t.format === f && !t.problems.length && (!p.ids?.length || p.ids.includes(t.id))).slice(0, 8);
     if (!ts.length) throw new Error('Es gibt noch kein spielbares Team in diesem Format.');
     await ensureModel(app, f);
-    const r = await measure(app, f, ts.map((t) => t.team), 'holdout', 8);
+    // The final-test opponents only measure. The choice is made on others.
+    const r = await measure(app, f, ts.map((t) => t.team), 'holdout', 8), d = ts.length > 1 ? await measure(app, f, ts.map((t) => t.team), 'select', 8) : r;
     // Which teams together leave the fewest bad matchups, if you may choose.
-    const val = (ids: number[]) => r.pool.reduce((s, o) => s + r.w.get(o.id)! * Math.max(...ids.map((i) => { const c = r.cells[i].get(o.id)!; return (c.w + c.t / 2 + 2) / (c.w + c.l + c.t + 4); })), 0);
+    const val = (ids: number[]) => d.pool.reduce((s, o) => s + d.w.get(o.id)! * Math.max(...ids.map((i) => { const c = d.cells[i].get(o.id)!; return (c.w + c.t / 2 + 2) / (c.w + c.l + c.t + 4); })), 0);
     const pick: number[] = [];
     while (pick.length < Math.min(3, ts.length)) { const k = ts.map((_, i) => i).filter((i) => !pick.includes(i)).sort((a, b) => val([...pick, b]) - val([...pick, a]))[0]; pick.push(k); }
     return { opponents: r.pool.length, teams: ts.map((t, i) => ({ id: t.id, name: t.name, species: t.team.map((s) => s.species), ...r.scores[i], worst: r.tails[i], groups: groupsOf(r.pool, r.w, r.cells[i]) })), pick: pick.map((i, k) => ({ id: ts[i].id, name: ts[i].name, covered: val(pick.slice(0, k + 1)) })) };
