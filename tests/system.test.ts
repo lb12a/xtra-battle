@@ -32,7 +32,8 @@ test('the program keeps teams, locks and runs over a hard crash', async () => {
   await assert.rejects(rpc('teams.save', { id, team: wrong }), /is locked/);
   await rpc('run.start', { team: id });
   let s: any; for (let k = 0; k < 750; k++) { await new Promise((r) => setTimeout(r, 200)); s = await rpc('run.current'); if (s.lab?.games > 3000) break; }
-  assert.equal(s.state, 'running'); assert.ok(s.lab.games > 3000);
+  const g = await rpc('gov.get');
+  assert.equal(s.state, 'running'); assert.ok(s.lab.games > 3000, `${s.lab.games} games, governor ${JSON.stringify({ ...g.now, load: g.history.filter((_: any, i: number) => i % 8 === 0).map((h: any) => [Math.round(h.cpu * 100), h.threads]) })}`);
   await rpc('run.save');
   child!.kill('SIGKILL'); await new Promise((r) => child!.once('exit', r));
   await boot();
