@@ -8,3 +8,4 @@ ui/dist/
 *.log
 build/stage/
 release/
+/trailer/

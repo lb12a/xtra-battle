@@ -44,7 +44,7 @@ main{overflow-y:auto;display:flex;flex-direction:column}
 .gap-l{gap:24px}
 .grid{display:grid;gap:20px}
 .g2{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
-.g3{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(min(100%,max(235px,31%)),1fr))}
 .side{grid-template-columns:minmax(0,1.75fr) minmax(300px,1fr)}
 @media(max-width:1120px){.side{grid-template-columns:minmax(0,1fr)}}
 .panel{background:var(--panel);border-radius:8px;padding:24px 26px 26px;display:flex;flex-direction:column;gap:16px;min-width:0}
@@ -142,7 +142,7 @@ tr.pick{cursor:pointer}tr.pick:hover td{background:var(--raise)}
 
 /* ---- the arena ring: one round of the lab */
 .arena{display:grid;grid-template-columns:minmax(280px,370px) minmax(0,1fr);gap:44px;align-items:center}
-@media(max-width:1120px){.arena{grid-template-columns:minmax(0,1fr);justify-items:center}.arena>.col{width:100%}}
+@media(max-width:1120px){.arena{grid-template-columns:minmax(0,1fr);justify-items:center}.arena .ring{max-width:360px}.arena>.col{width:100%}}
 .ring{position:relative;width:100%;aspect-ratio:1}
 .ring svg{width:100%;height:100%;display:block;overflow:visible}
 .ring .track{stroke:var(--raise)}

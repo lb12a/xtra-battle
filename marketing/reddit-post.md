@@ -10,7 +10,7 @@ I made a free, open-source tool that improves your VGC team by simulating hundre
 
 You paste your team, lock what has to stay (a Pokémon, an item, even a single move), and it searches for better versions of everything else. Each new version has to beat your current best against real tournament teams, and the final win rate comes from teams the search never saw.
 
-In my example a Gholdengo team went from 38.9% to 69.2% in about ten minutes. Both sides are played by the same AI, so that compares teams with each other. It is not a ladder prediction.
+In my example a Gholdengo team went from 43.3% to 72.2% in 13 minutes and 850,000 battles. Both sides are played by the same AI, so that compares teams with each other. It is not a ladder prediction.
 
 It also has matchup plans (who to bring, leads, turn one), a damage calculator, usage stats and replay analysis.
 

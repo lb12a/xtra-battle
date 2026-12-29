@@ -13,15 +13,17 @@ Built for **Pokémon Champions VGC (doubles), Regulation M-D**. Other formats wo
 
 ## What one run can look like
 
-A team built around Gholdengo with Choice Scarf (item and moves locked), 10.5 minutes on a 16-thread desktop PC:
+A team built around Gholdengo with Choice Scarf (item, ability and moves locked) after 13 minutes, 748 tested teams and 855,792 battles:
 
 | | Win rate in the final test |
 |---|---|
-| Original team | 38.9% |
-| Best team found | 69.2% |
-| Difference | +30.3 points (± 4.8) |
+| Original team | 43.3% (± 5.3) |
+| Best team found | 72.2% (± 4.8) |
+| Difference | +28.8 points (± 4.9) |
 
-The final test uses 117 opponents that the search never saw. Your team, your PC and the current metagame will give other numbers.
+![The best team after 13 minutes](docs/media/team.png)
+
+The final test uses 122 opponents that the search never saw. Your team, your PC and the current metagame will give other numbers.
 
 **What this does not say:** both sides are played by the same AI. The win rate compares teams with each other. It does not predict your ladder rating.
 
