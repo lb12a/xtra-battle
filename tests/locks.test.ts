@@ -75,7 +75,7 @@ test('saving and restoring versions respects locks and keeps history', () => {
   const t = gholdengo(), id = createTeam(db, 'Test', MD, t);
   setConstraints(db, id, { locks: t.map((s, i) => (i ? freeLock() : fullLock(s))) });
   const first = getTeam(db, id).current, wrong = cloneTeam(t); wrong[0].item = 'Leftovers'; wrong[4].item = 'Mental Herb';
-  assert.throws(() => saveVersion(db, id, wrong, 'verboten'));
+  assert.throws(() => saveVersion(db, id, wrong, 'forbidden'));
   assert.equal(getTeam(db, id).current, first);
   const ok = cloneTeam(t); ok[1].nature = 'Impish';
   const v = saveVersion(db, id, ok, 'erlaubt');

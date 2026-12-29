@@ -453,7 +453,6 @@ export const DE: Record<string, string> = {
   "For when you don't need the PC right now": "Wenn der PC gerade nicht gebraucht wird",
   "On battery": "Akkubetrieb",
   "Memory almost full": "Arbeitsspeicher fast voll",
-  "Opening {0}": "Öffne {0}",
   "Open {0} in your browser.": "Öffne {0} im Browser.",
   "The program is already running. Opening its window.": "Das Programm läuft schon. Ich öffne das Fenster.",
   "the simulation engine": "die Simulationsengine",

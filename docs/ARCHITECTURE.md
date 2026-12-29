@@ -3,7 +3,7 @@
 One Node.js process runs everything except the battles. Battles run in a native worker that the Node process starts, watches and restarts.
 
 ```
-Browser window (Preact, ui/)
+Window (Electron, electron/main.cjs) or browser, showing the interface (Preact, ui/)
       |  JSON RPC + server-sent events, 127.0.0.1 only
 Node 24 process (TypeScript run natively, no build step)
       |-- src/server   HTTP, API, run control, resource governor
@@ -20,11 +20,11 @@ xtra-engine (Rust, engine/)   PikaPro + search AI + value network + training
 
 * **Reference:** Pokémon Showdown, pinned commit `7aa073fb`. It owns format lists, legality, team text and data. `src/core/ps.ts` is the only file that loads it.
 * **Fast engine:** PikaPro 0.3.0 (MIT, Rust), pinned commit `bd86e072`, plus one small patch (`engine/patches/`) that lets the AI replace hidden information in a battle copy.
-* **Proof:** `src/engine/verify.ts` replays every choice and the same random seed in Showdown and compares the battle logs line by line. Run it in the app under *Formate*, or with `npm run verify`. Results are stored in the `checks` table and shown next to each format. A game the engine cannot finish is counted as unfinished, never as a win or loss.
+* **Proof:** `src/engine/verify.ts` replays every choice and the same random seed in Showdown and compares the battle logs line by line. Run it in the app under *Settings > Formats*, or with `npm run verify`. Results are stored in the `checks` table and shown next to each format. A game the engine cannot finish is counted as unfinished, never as a win or loss.
 
 ## Formats
 
-`src/core/formats.ts` reads each format from Showdown and adds a profile: team size, pick, level, stat system (Stat Points or EVs), Mega, Tera. Nothing else in the code knows a regulation by name, apart from the usage-data fallback list in `src/meta/providers.ts`. A new regulation needs a newer Showdown commit and an engine that supports it. *Formate > Nach neuer Regulation suchen* compares the pinned list with Showdown's current one.
+`src/core/formats.ts` reads each format from Showdown and adds a profile: team size, pick, level, stat system (Stat Points or EVs), Mega, Tera. Nothing else in the code knows a regulation by name, apart from the usage-data fallback list in `src/meta/providers.ts`. A new regulation needs a newer Showdown commit and an engine that supports it. *Settings > Formats > Check for new regulations* compares the pinned list with Showdown's current one.
 
 ## Battle AI (engine/src)
 
@@ -63,6 +63,18 @@ SQLite in WAL mode, `data/xtrabattle.sqlite`, migrations in `src/core/db.ts`. A 
 
 Reads real CPU load every 1.5 s. Above the ceiling threads drop at once, below the target they grow by one. The engine runs below normal priority. Battery operation or low memory pauses the run. CPU temperature is not readable without a driver, so the app says so instead of guessing.
 
+## Desktop app and packaging
+
+`scripts/stage.mjs` bundles the server into one file and puts it with the interface, the engine and a trimmed Showdown build into `build/stage`. electron-builder wraps that folder. `electron/main.cjs` starts the server as a utility process on a free local port, shows the window, keeps a running lab alive in the tray and saves on quit. User data lives in the system's folder for app data (`XTRA_DATA`), never next to the program.
+
+`--smoke` starts the packaged program with empty data, loads the metagame, compares 40 battles with Showdown, plays a short run and checks the interface. `.github/workflows/build.yml` does that on Windows, Linux and both kinds of Mac. A tag `v*` publishes the files as a release.
+
+## Start and languages
+
+The server answers at once and loads afterwards. `/api/boot` reports what is being loaded and how far it is; the loading screen shows exactly that. Without a connection the saved data is used and the app says so.
+
+Texts are English in the code, wrapped in ``tx`...` ``. `src/core/de.ts` holds the German version. The server language is stored in the database, the interface language in the window.
+
 ## Security
 
-The server listens on 127.0.0.1, checks Host and Origin, and accepts only JSON posts. Outgoing requests go to the listed data sources, to pokepast.es for links the user pastes, and to GitHub for the format list. Nothing about the user or their teams is sent.
+The server listens on 127.0.0.1, checks Host and Origin, and accepts only JSON posts. Outgoing requests go to the listed data sources, to pokepast.es for links the user pastes, and to GitHub for the format list. The Electron window has no Node access, a sandbox, and opens foreign links in the normal browser. Nothing about the user or their teams is sent.

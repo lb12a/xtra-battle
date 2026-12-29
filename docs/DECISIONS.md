@@ -4,7 +4,7 @@ Each entry: what was chosen, why, and what was measured.
 
 **1. Two simulators.** Showdown is right but slow. PikaPro is fast but young. The fast one plays, Showdown checks it. In the format this tool was built for, all 6,000 compared battles were identical, and a deliberately wrong engine was caught in 20 of 20 battles.
 
-**2. Rust worker, Node process, browser window.** No Electron, no Python, no CUDA. Node 24 runs TypeScript and has SQLite built in, so the only runtime dependency is Preact.
+**2. Rust worker, Node process, browser window.** No Python, no CUDA. (Electron came later as an optional shell, see 13.) Node 24 runs TypeScript and has SQLite built in, so the only runtime dependency is Preact.
 
 **3. Open team sheets.** Champions tournaments publish species, moves, items and abilities. Stat Points stay hidden, so the AI has to guess them.
 
@@ -35,3 +35,9 @@ Each entry: what was chosen, why, and what was measured.
 | search-deep | 38.9 % | 69.8 % | +30.9 ± 6.3 |
 
 The gain is smaller when both sides play badly. Other teams and other runs will differ.
+
+**13. Electron as a thin shell.** People should be able to install the app without Node, Git and Rust. Electron 45 contains Node 24 with SQLite, so the same server runs unchanged. The cost is a large download. Tauri would be smaller but would need a second runtime for the TypeScript server and Showdown.
+
+**14. Portable engine build.** Released engines use `x86-64-v2`, not the CPU of the build machine, so they start on any PC of the last fifteen years. `npm run setup` on Windows with the GNU toolchain still builds for the local CPU.
+
+**15. Unsigned installers.** Certificates cost money every year and the project has no income. The README explains the warnings, releases carry checksums, and the build is public.

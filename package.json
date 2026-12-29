@@ -1,9 +1,9 @@
 {
-  "name": "xtrabattle",
+  "name": "xtra-battle",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Local autonomous Pokémon team optimisation laboratory",
+  "description": "Improves competitive Pokémon teams by simulation, on your own computer",
   "engines": {
     "node": ">=24"
   },
@@ -14,10 +14,10 @@
     "check": "tsc --noEmit",
     "test": "node --test --test-concurrency=4 \"tests/*.test.ts\"",
     "verify": "node scripts/verify-engine.ts",
-    "train": "node scripts/train.ts"
-  },
-  "dependencies": {
-    "preact": "^10.27.0"
+    "train": "node scripts/train.ts",
+    "stage": "node scripts/stage.mjs",
+    "app": "npm run stage && electron .",
+    "dist": "npm run stage && electron-builder --publish never"
   },
   "devDependencies": {
     "@fontsource-variable/archivo": "^6.0.1",
@@ -26,6 +26,84 @@
     "electron-builder": "^26.18.0",
     "esbuild": "^0.25.0",
     "lucide-preact": "^1.96.0",
+    "preact": "^10.27.0",
     "typescript": "^5.9.0"
+  },
+  "productName": "Xtra Battle",
+  "author": "lb12a",
+  "license": "MIT",
+  "main": "electron/main.cjs",
+  "build": {
+    "appId": "io.github.lb12a.xtrabattle",
+    "productName": "Xtra Battle",
+    "copyright": "Copyright © 2026 lb12a",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "extraResources": [
+      {
+        "from": "build/stage",
+        "to": "root",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "artifactName": "XtraBattle-${version}-${os}-${arch}.${ext}",
+    "electronLanguages": [
+      "en",
+      "en-US",
+      "de"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "license": "LICENSE",
+      "shortcutName": "Xtra Battle"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility",
+      "icon": "build/icon.png",
+      "maintainer": "lb12a",
+      "synopsis": "Improves competitive Pokémon teams by simulation",
+      "executableName": "xtra-battle"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.utilities",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "dmg": {
+      "title": "Xtra Battle ${version}"
+    }
   }
 }

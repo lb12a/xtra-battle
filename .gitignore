@@ -1,8 +1,10 @@
 .toolchain/
 vendor/
 node_modules/
-engine/target/
+engine/target*/
 data/
 logs/
 ui/dist/
 *.log
+build/stage/
+release/

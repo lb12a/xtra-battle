@@ -11,7 +11,7 @@ const url = `http://${HOST}:${PORT}/`;
 
 export function openWindow(): void {
   if (process.env.XTRA_NO_WINDOW) return;
-  if (process.platform !== 'win32') { console.log(tx`Opening ${url}`); return; }
+  if (process.platform !== 'win32') { spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { detached: true, stdio: 'ignore' }).on('error', () => console.log(tx`Open ${url} in your browser.`)).unref(); return; }
   const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].map((p) => path.join(p ?? '', 'Microsoft/Edge/Application/msedge.exe')).find((p) => fs.existsSync(p));
   const c = edge ? spawn(edge, [`--app=${url}`, '--window-size=1480,940'], { detached: true, stdio: 'ignore' }) : spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true });
   c.on('error', () => console.log(tx`Open ${url} in your browser.`));
@@ -131,7 +131,7 @@ async function daily(first: boolean): Promise<void> {
   const empty = !db.get('SELECT 1 FROM meta_teams WHERE format=? LIMIT 1', f);
   if (!empty && !(db.kv('autoUpdate', true) && now() - last > 864e5)) return;
   boot.saved = !empty;
-  const watch = first ? setInterval(() => { const j = jobs.get('meta'); if (j) progress(0.35 + 0.6 * j.p, j.what); }, 150) : null;
+  const watch = first ? setInterval(() => { const j = jobs.get('meta'); if (j) progress(Math.max(boot.p, 0.35 + 0.6 * j.p), j.what); }, 150) : null;
   try { await API['meta.update'](app, { format: f }); send('meta', {}); } catch (err) { console.error('Metagame data:', (err as Error).message); }
   if (watch) clearInterval(watch);
 }

@@ -52,7 +52,7 @@ test('ladder previews are completed only while real lists are missing', () => {
   db.run('INSERT INTO ladder VALUES(?,?,?,?,?,?)', 'g:p2', id, 1, 1500, ['unknownmon', ...six.slice(1)].join('+'), 0);
   assert.equal(completeLadder(db, id), 1);
   const t = db.get('SELECT * FROM meta_teams')!;
-  assert.equal(t.source, 'ladder'); assert.match(t.event, /ergänzt/); assert.equal(b.validate(JSON.parse(t.team)).length, 0);
+  assert.equal(t.source, 'ladder'); assert.match(t.event, /filled in/); assert.equal(b.validate(JSON.parse(t.team)).length, 0);
   for (let k = 0; k < ENOUGH; k++) db.run('INSERT INTO meta_teams VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0)', `r${k}`, id, 'replay', `h${k}`, t.species, t.team, 'x', 1, null, null, 0, 0, null);
   assert.equal(completeLadder(db, id), 0);
   assert.equal(db.get("SELECT COUNT(*) n FROM meta_teams WHERE source='ladder'")!.n, 0);

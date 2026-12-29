@@ -29,7 +29,7 @@ test('the program keeps teams, locks and runs over a hard crash', async () => {
   const { id } = await rpc('teams.create', { name: 'API-Test', team: parsed.team });
   await rpc('teams.locks', { id, constraints: { locks: parsed.team.map((s: any, i: number) => ({ species: !i, item: !i, ability: !i, nature: false, points: false, moves: i ? [] : s.moves })) } });
   const wrong = structuredClone(parsed.team); wrong[0].item = 'Leftovers'; wrong[4].item = 'Mental Herb';
-  await assert.rejects(rpc('teams.save', { id, team: wrong }), /gesperrt/);
+  await assert.rejects(rpc('teams.save', { id, team: wrong }), /is locked/);
   await rpc('run.start', { team: id });
   let s: any; for (let k = 0; k < 150; k++) { await new Promise((r) => setTimeout(r, 200)); s = await rpc('run.current'); if (s.lab?.games > 3000) break; }
   assert.equal(s.state, 'running'); assert.ok(s.lab.games > 3000);
@@ -50,7 +50,7 @@ test('nobody else can talk to the program', async () => {
   assert.equal(await raw({ host: `127.0.0.1:${PORT}` }, '/..%2f..%2fpackage.json'), 404);
   assert.equal(await raw({ host: `127.0.0.1:${PORT}` }, '/../../package.json'), 404);
   assert.equal((await fetch(`${url}/api/rpc`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{"m":"app.quit"}' })).status, 405);
-  await assert.rejects(rpc('constructor'), /Unbekannter Aufruf/); await assert.rejects(rpc('teams.get', { id: 'x' }));
+  await assert.rejects(rpc('constructor'), /Unknown call/); await assert.rejects(rpc('teams.get', { id: 'x' }));
 });
 
 test('failed or empty downloads never replace good data', async (t) => {
@@ -79,7 +79,7 @@ test('the governor holds the ceiling and leaves the computer usable', (t) => {
   run(0.99, 40); assert.equal(g.threads, 1); assert.ok(g.duty < 0.3, 'and then even rests between games');
   run(0.8, 5); const keep = g.threads; run(0.8, 10); assert.ok(Math.abs(g.threads - keep) <= 1, 'steady at the target');
   assert.equal(g.set({ preset: 'custom', ceiling: 1, target: 1 }).ceiling, 0.95); assert.ok(g.cfg.target < 0.95, '100 % cannot be set');
-  g.set({ preset: 'balanced' }); g.battery = { present: true, charging: false, percent: 50 }; run(0.3, 1); assert.equal(g.paused, 'Akkubetrieb');
+  g.set({ preset: 'balanced' }); g.battery = { present: true, charging: false, percent: 50 }; run(0.3, 1); assert.equal(g.paused, 'On battery');
   g.battery = { present: true, charging: true, percent: 50 }; run(0.3, 1); assert.equal(g.paused, null);
   assert.equal(g.read().temperature, null, 'no made-up temperature');
   t.mock.restoreAll(); db.close();
@@ -90,5 +90,5 @@ test('backups are complete, and a newer database is not touched', () => {
   assert.equal(copy.get('SELECT COUNT(*) n FROM meta_teams')!.n, REAL_TEAMS.length); copy.close();
   assert.throws(() => db.tx(() => { db.setKv('x', 1); throw new Error('Abbruch'); })); assert.equal(db.kv('x', 0), 0, 'a failed step leaves nothing behind');
   db.db.exec('PRAGMA user_version=99'); db.close();
-  assert.throws(() => new Store(path.join(DIR, 'b.sqlite')), /neueren Version/); assert.ok(fs.existsSync(file));
+  assert.throws(() => new Store(path.join(DIR, 'b.sqlite')), /newer version/); assert.ok(fs.existsSync(file));
 });

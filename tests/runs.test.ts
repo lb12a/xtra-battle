@@ -18,7 +18,7 @@ test('pause, resume, crash and finish', async () => {
   const db = filled(path.join(DIR, 'runs.sqlite')), gov = new Governor(db, e), runs = new Runs(db, e, gov), id = createTeam(db, 'Lauf', MD, team);
   setConstraints(db, id, locks);
   const run = runs.start(id, { perGeneration: 18 });
-  assert.throws(() => runs.start(id), /läuft bereits/);
+  assert.throws(() => runs.start(id), /already running/);
   await new Promise((r) => setTimeout(r, 2500));
   await runs.pause();
   const s = runs.snapshot()!; assert.equal(runs.state, 'paused'); assert.equal(runs.error, ''); assert.ok(s.games > 0);
@@ -32,6 +32,6 @@ test('pause, resume, crash and finish', async () => {
   assert.equal(db.get('SELECT state FROM runs WHERE id=?', run)!.state, 'done'); assert.ok(db.get('SELECT COUNT(*) n FROM candidates WHERE run_id=?', run)!.n > 0, 'results stay');
   const t = createTeam(db, 'Verboten', MD, team);
   setConstraints(db, t, { ...noConstraints(6), mustNotInclude: ['Gholdengo'] });
-  assert.throws(() => runs.start(t), /nicht erlaubt/);
+  assert.throws(() => runs.start(t), /is excluded/);
   db.close();
 });

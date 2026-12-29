@@ -20,6 +20,13 @@ async function get(url: string, ms = 30000): Promise<Response> {
   }
 }
 export type Tick = (p: number) => void;
+/** Text of a large answer. Smogon sends no length; its lists are about 12 MB. */
+async function body(r: Response, tick: Tick): Promise<string> {
+  if (!r.body) return r.text();
+  const parts: Uint8Array[] = []; let n = 0;
+  for await (const x of r.body as any) { parts.push(x); n += x.length; tick(Math.min(1, n / 12e6)); }
+  return Buffer.concat(parts).toString('utf8');
+}
 async function mapLimit<T, R>(xs: T[], n: number, f: (x: T) => Promise<R>, tick?: Tick): Promise<R[]> {
   const out: R[] = new Array(xs.length);
   let k = 0, done = 0;
@@ -30,7 +37,7 @@ async function mapLimit<T, R>(xs: T[], n: number, f: (x: T) => Promise<R>, tick?
 // ---- Smogon usage: Stat Point spreads -------------------------------------
 
 type SpreadShare = [string, Spread, number];
-export interface Prior { format: string; month: string; regulation: string | null; mons: Record<string, { usage: number; raw: number; spreads: SpreadShare[]; forms?: Record<string, SpreadShare[]>; items: [string, number][]; moves: [string, number][]; abilities: [string, number][]; mates: [string, number][] }> }
+export interface Prior { cut?: number; format: string; month: string; regulation: string | null; mons: Record<string, { usage: number; raw: number; spreads: SpreadShare[]; forms?: Record<string, SpreadShare[]>; items: [string, number][]; moves: [string, number][]; abilities: [string, number][]; mates: [string, number][] }> }
 
 const FALLBACK: Record<string, string[]> = { gen9championsvgc2026regmd: ['gen9championsvgc2026regmc', 'gen9championsvgc2026regmb'], gen9championsbssregmd: ['gen9championsbssregmc', 'gen9championsbssregmb'] };
 
@@ -94,28 +101,33 @@ export function refillPoints(db: Store, f: FormatData, format: string, old: Prio
   return n;
 }
 
-export async function updateSmogon(db: Store, format: string, _tick?: Tick): Promise<{ rows: number; note: string }> {
+export async function updateSmogon(db: Store, format: string, tick?: Tick): Promise<{ rows: number; note: string }> {
   const f = loadFormat(format);
-  const index = await (await get('https://www.smogon.com/stats/')).text();
+  // How many lists must be tried is open, so every answer covers part of the rest.
+  let asked = 0; const step = (): void => tick?.(1 - 0.75 ** ++asked), have = getPrior(db, format);
+  const note = (p: Prior): string => p.format === format ? tx`${p.month}, from rating ${p.cut!}` : tx`No statistics for this regulation yet. Spreads come from Regulation ${p.regulation}, ${p.month}.`;
+  const index = await (await get('https://www.smogon.com/stats/')).text(); step();
   const months = [...new Set([...index.matchAll(/href="(\d{4}-\d{2})\/"/g)].map((m) => m[1]))].sort().reverse().slice(0, 5);
   if (!months.length) throw new Error(tx`No monthly list found`);
   for (const id of [format, ...(FALLBACK[format] ?? [])]) {
     for (const m of months) {
+      // A month never changes once it is out, so the large file is loaded once.
+      if (have?.cut !== undefined && have.format === id && have.month === m) return { rows: Object.keys(have.mons).length, note: note(have) };
       for (const cut of [1760, 1630, 1500, 0]) {
         let j: any;
-        try { j = await (await get(`https://www.smogon.com/stats/${m}/chaos/${id}-${cut}.json`, 60000)).json(); } catch (e: any) { if (e.status === 404) break; throw e; }
+        try { j = JSON.parse(await body(await get(`https://www.smogon.com/stats/${m}/chaos/${id}-${cut}.json`, 60000), (x) => tick?.(1 - 0.75 ** asked * (1 - 0.98 * x)))); } catch (e: any) { if (e.status === 404) { step(); break; } throw e; }
         const mons = parseChaos(f, j);
         const n = Object.keys(mons).length;
         if (n < 40 && cut) continue;
         if (n < 10) break;
-        const prior: Prior = { format: id, month: m, regulation: loadFormat(id).profile.regulation, mons };
+        const prior: Prior = { format: id, month: m, cut, regulation: loadFormat(id).profile.regulation, mons };
         const old = getPrior(db, format);
         db.tx(() => {
           db.run('INSERT INTO usage_prior VALUES(?,?,?,?,?) ON CONFLICT(format) DO UPDATE SET source_format=excluded.source_format, month=excluded.month, data=excluded.data, created=excluded.created', format, id, m, zip(prior), Date.now());
           refillPoints(db, f, format, old, prior);
         });
         priors.delete(format);
-        return { rows: n, note: id === format ? tx`${m}, from rating ${cut}` : tx`No statistics for this regulation yet. Spreads come from Regulation ${prior.regulation}, ${m}.` };
+        return { rows: n, note: note(prior) };
       }
     }
   }
@@ -222,12 +234,14 @@ export async function updateReplays(db: Store, format: string, tick?: Tick): Pro
   let fresh = 0, sheets = 0;
   // Without tournament lists the ladder is all there is: read more of it.
   const only = !db.get("SELECT 1 FROM meta_teams WHERE format=? AND source='limitless' LIMIT 1", format);
-  for (const [id, pages] of [[`${format}bo3`, 5], [format, only ? 10 : 2]] as [string, number][]) {
+  for (const [id, pages, from, share] of [[`${format}bo3`, 5, 0, 0.6], [format, only ? 10 : 2, 0.6, 0.4]] as [string, number, number, number][]) {
+    let asked = 0;
     const rows: any[] = [];
     for (const sort of ['&sort=rating', '']) {
       let before = '';
       for (let p = 0; p < pages; p++) {
         const r: any[] = await (await get(`${base}/search.json?format=${id}${sort}${before}`)).json().catch(() => []);
+        tick?.(from + share * 0.2 * Math.min(1, ++asked / (pages + 1)));
         if (!Array.isArray(r) || !r.length) break;
         rows.push(...r);
         if (sort || r.length < 51) break;
@@ -235,7 +249,7 @@ export async function updateReplays(db: Store, format: string, tick?: Tick): Pro
       }
     }
     const uniq = [...new Map(rows.map((r) => [r.id, r])).values()].filter((r) => !db.get('SELECT 1 FROM ladder WHERE ref=?', `${r.id}:p1`)).slice(0, only ? 500 : 220);
-    const logs = await mapLimit(uniq, 5, async (r) => { try { return { r, log: await (await get(`${base}/${r.id}.log`)).text() }; } catch { return null; } }, tick);
+    const logs = await mapLimit(uniq, 5, async (r) => { try { return { r, log: await (await get(`${base}/${r.id}.log`)).text() }; } catch { return null; } }, (x) => tick?.(from + share * (0.2 + 0.8 * x)));
     db.tx(() => {
       for (const x of logs) {
         if (!x) continue;
@@ -269,9 +283,9 @@ export async function updateReplays(db: Store, format: string, tick?: Tick): Pro
 }
 
 export const PROVIDERS = [
-  { id: 'smogon', label: 'Smogon statistics', url: 'https://www.smogon.com/stats/', run: updateSmogon },
-  { id: 'limitless', label: 'Limitless tournaments', url: 'https://play.limitlesstcg.com/', run: updateLimitless },
-  { id: 'replay', label: 'Showdown replays', url: 'https://replay.pokemonshowdown.com/', run: updateReplays },
+  { id: 'smogon', label: 'Smogon statistics', url: 'https://www.smogon.com/stats/', share: 0.3, run: updateSmogon },
+  { id: 'limitless', label: 'Limitless tournaments', url: 'https://play.limitlesstcg.com/', share: 0.2, run: updateLimitless },
+  { id: 'replay', label: 'Showdown replays', url: 'https://replay.pokemonshowdown.com/', share: 0.5, run: updateReplays },
 ];
 
 export async function updateMeta(db: Store, format: string, only?: string, tick: (p: number, what: string) => void = () => {}): Promise<{ id: string; ok: boolean; note: string }[]> {
@@ -282,9 +296,9 @@ export async function updateMeta(db: Store, format: string, only?: string, tick:
     const now = Date.now();
     db.run(`INSERT INTO sources(id, format, label, url, last_try) VALUES(?,?,?,?,?) ON CONFLICT(id, format) DO UPDATE SET last_try=excluded.last_try`, p.id, format, p.label, p.url, now);
     try {
-      const at = PROVIDERS.indexOf(p), of = PROVIDERS.length;
-      tick(at / of, p.label);
-      const r = await p.run(db, format, (x) => tick((at + x) / of, p.label));
+      const at = PROVIDERS.slice(0, PROVIDERS.indexOf(p)).reduce((a, x) => a + x.share, 0);
+      tick(at, p.label);
+      const r = await p.run(db, format, (x) => tick(at + x * p.share, p.label));
       db.run('UPDATE sources SET ok=1, last_ok=?, rows=?, note=? WHERE id=? AND format=?', now, r.rows, r.note, p.id, format);
       out.push({ id: p.id, ok: true, note: r.note });
     } catch (e) {

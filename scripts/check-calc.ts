@@ -56,12 +56,12 @@ for (let k = 0; k < N; k++) {
   const move = rng.pick(moves), mv = f.dex.moves.get(move);
   const r = await e.send({ op: 'calc', format, attacker: pack([a]), defender: pack([d]), move, samples: 500, opts: { weather: 'none', terrain: 'none', spread: String(mv.target).startsWith('allAdjacent') } });
   let ref: ReturnType<typeof reference>;
-  try { ref = reference(a, d, move, 160); } catch (err) { skipped++; bad.push(`(übersprungen) ${a.species} ${move}: ${(err as Error).message}`); continue; }
+  try { ref = reference(a, d, move, 160); } catch (err) { skipped++; bad.push(`(skipped) ${a.species} ${move}: ${(err as Error).message}`); continue; }
   const mine = new Map<number, number>(r.rolls), name = `${a.species} (${a.item}, ${a.ability}) ${move} -> ${d.species} (${d.item}, ${d.ability})`;
   // Multi-hit moves have too many sums to see all of them; compare ranges.
   const lo = Math.min(...mine.keys()), hi = Math.max(...mine.keys()), out = [...ref.normal].filter((v) => (mv.multihit ? v < lo * 0.9 || v > hi * 1.1 : !mine.has(v)));
   if (!mine.size && !ref.normal.size) { zero++; same++; } else if (!!mine.size !== !!ref.normal.size || out.length) bad.push(`${name}: eigen ${[...mine.keys()].join(',')} | Showdown ${[...ref.normal].sort((p, q) => p - q).join(',')}`); else same++;
 }
-console.log(`${same} von ${N - skipped} gleich (${zero} davon ohne Schaden auf beiden Seiten), ${skipped} übersprungen`);
+console.log(`${same} of ${N - skipped} identical (${zero} without damage on both sides), ${skipped} skipped`);
 for (const b of bad.slice(0, 40)) console.log(' ', b.slice(0, 300));
 e.close(); db.close();
