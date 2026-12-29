@@ -27,33 +27,69 @@ async function mapLimit<T, R>(xs: T[], n: number, f: (x: T) => Promise<R>): Prom
 
 // ---- Smogon usage: Stat Point spreads -------------------------------------
 
-export interface Prior { format: string; month: string; regulation: string | null; mons: Record<string, { usage: number; raw: number; spreads: [string, Spread, number][]; items: [string, number][]; moves: [string, number][]; abilities: [string, number][]; mates: [string, number][] }> }
+type SpreadShare = [string, Spread, number];
+export interface Prior { format: string; month: string; regulation: string | null; mons: Record<string, { usage: number; raw: number; spreads: SpreadShare[]; forms?: Record<string, SpreadShare[]>; items: [string, number][]; moves: [string, number][]; abilities: [string, number][]; mates: [string, number][] }> }
 
 const FALLBACK: Record<string, string[]> = { gen9championsvgc2026regmd: ['gen9championsvgc2026regmc', 'gen9championsvgc2026regmb'], gen9championsbssregmd: ['gen9championsbssregmc', 'gen9championsbssregmb'] };
 
-function parseChaos(f: FormatData, j: any): Prior['mons'] {
-  const mons: Prior['mons'] = {};
+/** Smogon lists a Pokémon and its Mega forms apart. A team sheet knows only the
+ *  Pokémon and its stone, so the entries are added up; the spreads are also
+ *  kept per form, because a Mega often invests differently. */
+export function parseChaos(f: FormatData, j: any): Prior['mons'] {
+  const groups = new Map<string, [string, any][]>();
   for (const [name, d] of Object.entries<any>(j.data ?? {})) {
     const s = f.dex.species.get(name);
     if (!s.exists || d['Raw count'] < 5) continue;
-    const top = (o: any, k: number, conv: (x: string) => string): [string, number][] => {
-      const t = Object.values<number>(o ?? {}).reduce((a, b) => a + Math.max(0, b), 0) || 1;
-      return Object.entries<number>(o ?? {}).filter((x) => x[1] > 0 && x[0]).sort((a, b) => b[1] - a[1]).slice(0, k).map(([n, v]) => [conv(n) || n, v / t]);
-    };
-    const spreads = top(d.Spreads, 24, (x) => x).map(([k, w]): [string, Spread, number] | null => {
-      const [nature, v] = k.split(':');
-      const n = (v ?? '').split('/').map(Number);
-      if (n.length !== 6 || n.some((x) => !(x >= 0 && x <= f.profile.maxPerStat)) || n.reduce((a, b) => a + b, 0) > f.profile.totalPoints) return null;
-      return [nature, Object.fromEntries(STATS.map((s2, i) => [s2, n[i]])) as Spread, w];
-    }).filter((x) => x !== null);
-    const abil = Object.values<number>(d.Abilities ?? {}).reduce((a, b) => a + b, 0) || 1;
-    mons[s.isMega ? toID(s.baseSpecies) : s.id] = {
-      usage: d.usage ?? 0, raw: d['Raw count'], spreads, items: top(d.Items, 12, (x) => f.dex.items.get(x).name), abilities: top(d.Abilities, 4, (x) => f.dex.abilities.get(x).name),
-      moves: Object.entries<number>(d.Moves ?? {}).filter((x) => x[0]).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([m, v]) => [f.dex.moves.get(m).name, v / abil]),
-      mates: top(d.Teammates, 16, (x) => f.dex.species.get(x).name),
+    const id = s.isMega ? toID(s.baseSpecies) : s.id;
+    groups.set(id, [...(groups.get(id) ?? []), [s.id, d]]);
+  }
+  const sum = (o: any): number => Object.values<number>(o ?? {}).reduce((a, b) => a + Math.max(0, b), 0);
+  const top = (os: any[], k: number, conv: (x: string) => string): [string, number][] => {
+    const m = new Map<string, number>(), t = os.reduce((a, o) => a + sum(o), 0) || 1;
+    for (const o of os) for (const [n, v] of Object.entries<number>(o ?? {})) if (v > 0 && n) { const x = conv(n) || n; m.set(x, (m.get(x) ?? 0) + v); }
+    return [...m].sort((a, b) => b[1] - a[1]).slice(0, k).map(([n, v]) => [n, v / t]);
+  };
+  const spreads = (os: any[]): SpreadShare[] => top(os, 24, (x) => x).map(([k, w]): SpreadShare | null => {
+    const [nature, v] = k.split(':');
+    const n = (v ?? '').split('/').map(Number);
+    if (n.length !== 6 || n.some((x) => !(x >= 0 && x <= f.profile.maxPerStat)) || n.reduce((a, b) => a + b, 0) > f.profile.totalPoints) return null;
+    return [nature, Object.fromEntries(STATS.map((s, i) => [s, n[i]])) as Spread, w];
+  }).filter((x) => x !== null);
+  const mons: Prior['mons'] = {};
+  for (const [id, forms] of groups) {
+    const ds = forms.map((x) => x[1]), total = ds.reduce((a, d) => a + sum(d.Abilities), 0) || 1;
+    const own = new Set(Object.values(f.dex.species.get(id).abilities).map(toID));
+    mons[id] = {
+      usage: ds.reduce((a, d) => a + (d.usage ?? 0), 0), raw: ds.reduce((a, d) => a + d['Raw count'], 0),
+      spreads: spreads(ds.map((d) => d.Spreads)), forms: Object.fromEntries(forms.map(([k, d]) => [k, spreads([d.Spreads])])),
+      items: top(ds.map((d) => d.Items), 12, (x) => f.dex.items.get(x).name),
+      // A Mega's ability says nothing about the one it had before.
+      abilities: top(ds.map((d) => Object.fromEntries(Object.entries(d.Abilities ?? {}).filter((x) => own.has(toID(x[0]))))), 4, (x) => f.dex.abilities.get(x).name),
+      moves: top(ds.map((d) => d.Moves), 20, (x) => f.dex.moves.get(x).name).map(([m, v]) => [m, (v * ds.reduce((a, d) => a + sum(d.Moves), 0)) / total]),
+      mates: top(ds.map((d) => d.Teammates), 16, (x) => f.dex.species.get(x).name),
     };
   }
   return mons;
+}
+
+/** Guessed Stat Points of stored teams follow the statistics they came from.
+ *  Points that differ from the old guess were really published and stay. */
+export function refillPoints(db: Store, f: FormatData, format: string, old: Prior | null, next: Prior): number {
+  let n = 0;
+  const same = (a: Spread, b: Spread) => STATS.every((k) => (a[k] ?? 0) === (b[k] ?? 0));
+  for (const r of db.all("SELECT ref, source, team FROM meta_teams WHERE format=? AND source IN ('limitless','replay')", format)) {
+    const team = JSON.parse(r.team) as Team, key = r.source === 'replay' ? sheetKey(team) : r.ref;
+    let changed = false;
+    for (const m of team) {
+      if (!same(m.points, guessPoints(f, old, m, key))) continue;
+      const p = guessPoints(f, next, m, key);
+      if (!same(m.points, p)) { m.points = p; changed = true; }
+    }
+    if (!changed || f.validate(team).length) continue;
+    db.run('UPDATE OR REPLACE meta_teams SET ref=?, hash=?, team=? WHERE ref=?', r.source === 'replay' ? `replay:${teamHash(team)}` : r.ref, teamHash(team), JSON.stringify(team), r.ref);
+    n++;
+  }
+  return n;
 }
 
 export async function updateSmogon(db: Store, format: string): Promise<{ rows: number; note: string }> {
@@ -71,7 +107,11 @@ export async function updateSmogon(db: Store, format: string): Promise<{ rows: n
         if (n < 40 && cut) continue;
         if (n < 10) break;
         const prior: Prior = { format: id, month: m, regulation: loadFormat(id).profile.regulation, mons };
-        db.run('INSERT INTO usage_prior VALUES(?,?,?,?,?) ON CONFLICT(format) DO UPDATE SET source_format=excluded.source_format, month=excluded.month, data=excluded.data, created=excluded.created', format, id, m, zip(prior), Date.now());
+        const old = getPrior(db, format);
+        db.tx(() => {
+          db.run('INSERT INTO usage_prior VALUES(?,?,?,?,?) ON CONFLICT(format) DO UPDATE SET source_format=excluded.source_format, month=excluded.month, data=excluded.data, created=excluded.created', format, id, m, zip(prior), Date.now());
+          refillPoints(db, f, format, old, prior);
+        });
         priors.delete(format);
         return { rows: n, note: id === format ? `${m}, ab Wertung ${cut}` : `Für diese Regulation gibt es noch keine Statistik. Verteilungen stammen aus Regulation ${prior.regulation}, ${m}.` };
       }
@@ -91,8 +131,10 @@ export function getPrior(db: Store, format: string): Prior | null {
 
 /** Public lists leave Stat Points out: take a common spread for the same
  *  Pokémon and nature, else one that fits the set. Stable per `key`. */
-export function guessPoints(f: FormatData, prior: Prior | null, s: Pick<PSet, 'species' | 'nature' | 'moves'>, key: string): Spread {
-  const fit = prior?.mons[toID(s.species)]?.spreads.filter((x) => x[0] === s.nature && pointsUsed(x[1]) > f.profile.totalPoints * 0.8) ?? [];
+export function guessPoints(f: FormatData, prior: Prior | null, s: Pick<PSet, 'species' | 'nature' | 'moves' | 'item'>, key: string): Spread {
+  const known = prior?.mons[toID(s.species)], form = f.megaStones.get(s.item)?.find((x) => x.user === s.species)?.mega ?? s.species;
+  const fits = (list: SpreadShare[] | undefined) => (list ?? []).filter((x) => x[0] === s.nature && pointsUsed(x[1]) > f.profile.totalPoints * 0.8);
+  const own = fits(known?.forms?.[toID(form)]), fit = own.length ? own : fits(known?.spreads);
   let r = (hash32(`${key}${s.species}`) / 2 ** 32) * fit.reduce((t, x) => t + x[2], 0);
   for (const x of fit) { r -= x[2]; if (r <= 0) return { ...x[1] }; }
   const n = f.natures.find((x) => x.name === s.nature);
@@ -157,6 +199,8 @@ export async function updateLimitless(db: Store, format: string): Promise<{ rows
 
 // ---- Showdown replays: rated games with open team sheets -------------------
 
+const sheetKey = (team: Team): string => team.map((m) => [m.species, m.item, ...[...m.moves].sort()].join()).sort().join();
+
 function sides(log: string): { team: Record<string, string>; poke: Record<string, string[]>; rating: Record<string, number | null>; winner: string | null } {
   const team: Record<string, string> = {}, poke: Record<string, string[]> = { p1: [], p2: [] }, names: Record<string, string> = {}, rating: Record<string, number | null> = {};
   let winner: string | null = null;
@@ -202,7 +246,7 @@ export async function updateReplays(db: Store, format: string): Promise<{ rows: 
           if (!s.team[p]) continue;
           try {
             const team = importTeam(s.team[p], format).team;
-            const key = team.map((m) => [m.species, m.item, ...[...m.moves].sort()].join()).sort().join();
+            const key = sheetKey(team);
             for (const m of team) { delete m.name; if (pointsUsed(m.points) < f.profile.totalPoints * 0.5) m.points = guessPoints(f, prior, m, key); }
             if (f.validate(team).length) continue;
             // One row per team, not per game of it.

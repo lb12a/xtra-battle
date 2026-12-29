@@ -8,6 +8,7 @@ import { toID } from '../core/ps.ts';
 import { speciesKey, teamHash } from '../core/team.ts';
 import type { OpponentCategory, Team } from '../core/types.ts';
 import { archetype } from './archetype.ts';
+import { completeLadder } from './complete.ts';
 import { metaTeams, setLibrary, type MetaTeam } from './stats.ts';
 
 export type Split = 'train' | 'select' | 'holdout';
@@ -44,6 +45,7 @@ function realistic(db: Store, format: string, n: number, seed: number): Team[] {
  *  and adversarial teams stay. */
 export function rebuildPool(db: Store, format: string): { total: number; train: number; select: number; holdout: number } {
   const f = loadFormat(format);
+  completeLadder(db, format);
   const list = metaTeams(db, format);
   if (list.length < 20) throw new Error('Für dieses Format sind noch zu wenige echte Teams gespeichert. Aktualisiere zuerst die Metadaten.');
   const usage = new Map<string, number>();
@@ -69,10 +71,10 @@ export function rebuildPool(db: Store, format: string): { total: number; train: 
     const best = [...ts].sort((a, b) => b.quality - a.quality);
     const weight = ts.reduce((s, t) => s + t.quality, 0);
     const rare = sp.filter((s) => (usage.get(s) ?? 0) < 0.03).length;
-    const category: OpponentCategory = rare >= 3 ? 'offmeta' : ts.length >= 2 || best[0].placing !== null && best[0].placing <= 8 || (best[0].rating ?? 0) >= 1600 ? 'meta' : 'tournament';
+    const category: OpponentCategory = rare >= 3 ? 'offmeta' : best[0].source === 'ladder' || ts.length >= 2 || best[0].placing !== null && best[0].placing <= 8 || (best[0].rating ?? 0) >= 1600 ? 'meta' : 'tournament';
     // Up to three versions of a common team keep its real variety.
     const pick = best.filter((t, i) => best.findIndex((x) => x.hash === t.hash) === i).slice(0, Math.min(3, Math.ceil(ts.length / 4)));
-    for (const t of pick) rows.push([format, t.hash, JSON.stringify(t.team), category, split, weight / pick.length, nice(t.team), t.archetype, t.source === 'replay' ? `Rangliste, Wertung ${t.rating ?? 'unbekannt'}` : `${t.event}${t.placing ? `, Platz ${t.placing}` : ''}`]);
+    for (const t of pick) rows.push([format, t.hash, JSON.stringify(t.team), category, split, weight / pick.length, nice(t.team), t.archetype, t.source === 'ladder' ? `${t.event}, Wertung ${t.rating ?? 'unbekannt'}` : t.source === 'replay' ? `Rangliste, Wertung ${t.rating ?? 'unbekannt'}` : `${t.event}${t.placing ? `, Platz ${t.placing}` : ''}`]);
   }
   const rnd = realistic(db, format, 60, 77);
   rnd.forEach((t, i) => rows.push([format, teamHash(t), JSON.stringify(t), 'random', i % 9 < 5 ? 'train' : i % 9 < 7 ? 'select' : 'holdout', 1, nice(t), archetype(f, t), 'Aus echten Sets und typischen Partnern gemischt']));

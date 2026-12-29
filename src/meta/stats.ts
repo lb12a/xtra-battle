@@ -5,7 +5,7 @@ import { toID } from '../core/ps.ts';
 import type { PSet, Team } from '../core/types.ts';
 import { archetype } from './archetype.ts';
 
-export interface MetaTeam { ref: string; source: 'limitless' | 'replay'; hash: string; species: string; team: Team; event: string; date: number; placing: number | null; players: number | null; wins: number; losses: number; rating: number | null; archetype: string; quality: number }
+export interface MetaTeam { ref: string; source: 'limitless' | 'replay' | 'ladder'; hash: string; species: string; team: Team; event: string; date: number; placing: number | null; players: number | null; wins: number; losses: number; rating: number | null; archetype: string; quality: number }
 
 const DAY = 864e5;
 const cache = new Map<string, { stamp: string; teams: MetaTeam[] }>();
@@ -46,6 +46,8 @@ const share = (m: Map<string, number>, total: number, k: number): Count[] => [..
 const add = (m: Map<string, number>, k: string, v: number): void => { m.set(k, (m.get(k) ?? 0) + v); };
 
 export interface MetaReport {
+  /** Teams whose sets were filled in from usage statistics. */
+  completed: number;
   teams: number; tournaments: number; ladderTeams: number; from: number | null; to: number | null;
   species: SpeciesStat[]; archetypes: { name: string; share: number; teams: number; winrate: number | null; games: number }[];
   cores: { species: string[]; count: number; share: number; lift: number; winrate: number | null; games: number }[];
@@ -113,7 +115,7 @@ export function metaReport(db: Store, format: string): MetaReport {
   }).sort((a, b) => b.share * Math.log(1 + b.lift) - a.share * Math.log(1 + a.lift)).slice(0, 60);
   const dates = list.map((t) => t.date);
   const report: MetaReport = {
-    teams: list.length, tournaments: new Set(tour.map((t) => t.ref.split(':')[1])).size, ladderTeams: lad.length, from: dates.length ? Math.min(...dates) : null, to: dates.length ? Math.max(...dates) : null,
+    completed: list.filter((t) => t.source === 'ladder').length, teams: list.length, tournaments: new Set(tour.map((t) => t.ref.split(':')[1])).size, ladderTeams: lad.length, from: dates.length ? Math.min(...dates) : null, to: dates.length ? Math.max(...dates) : null,
     species, cores, archetypes: [...arch].map(([n, a]) => ({ name: n, share: a.w / W, teams: a.n, winrate: rate(a.win, a.loss), games: a.win + a.loss })).sort((a, b) => b.share - a.share),
   };
   reports.set(format, { stamp, report });
