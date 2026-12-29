@@ -1,0 +1,8 @@
+.toolchain/
+vendor/
+node_modules/
+engine/target/
+data/
+logs/
+ui/dist/
+*.log

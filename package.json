@@ -1,0 +1,19 @@
+{
+  "name": "xtrabattle",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local autonomous Pokémon team optimisation laboratory",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "start": "node src/server/main.ts",
+    "build:ui": "node scripts/build-ui.mjs",
+    "check": "tsc --noEmit",
+    "test": "node --test --test-concurrency=4 \"tests/*.test.ts\"",
+    "verify": "node scripts/verify-engine.ts",
+    "train": "node scripts/train.ts"
+  },
+  "dependencies": { "preact": "^10.27.0" },
+  "devDependencies": { "@types/node": "^24.0.0", "esbuild": "^0.25.0", "typescript": "^5.9.0" }
+}

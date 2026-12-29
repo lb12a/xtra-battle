@@ -1,0 +1,28 @@
+diff --git a/crates/pikapro/src/battle.rs b/crates/pikapro/src/battle.rs
+index ee52c2c..1e638b1 100644
+--- a/crates/pikapro/src/battle.rs
++++ b/crates/pikapro/src/battle.rs
+@@ -338,6 +338,23 @@ impl Battle {
+         &self.legal[side.index()]
+     }
+ 
++    /// XTRA PATCH (XtraBattle-Simulator): edits the state in place and drops
++    /// every cache derived from it. Used only on copies, to replace facts a
++    /// player can't know (unseen bench, Stat Points) with its beliefs before
++    /// a search. No simulation rule reads or depends on this function.
++    pub fn edit_state(&mut self, edit: impl FnOnce(&mut BattleState)) {
++        edit(&mut self.state);
++        let (all, prefixed) = resolve::events::filters(self);
++        self.event_filter |= all;
++        self.prefixed_filter |= prefixed;
++        self.masks_cache = resolve::events::Masks::NONE;
++        self.masks_cached = resolve::events::Cached::No;
++        self.masks_memo = resolve::events::MasksMemo::EMPTY;
++        self.fresh_speeds = 0;
++        self.conditions_changed();
++        self.refresh_legal();
++    }
++
+     /// Recomputes the cached legal actions after the requests changed.
+     fn refresh_legal(&mut self) {
+         // Filled in a local pair and copied in once (returned by value,

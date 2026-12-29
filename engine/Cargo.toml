@@ -1,0 +1,23 @@
+[package]
+name = "xtra-engine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Batched battle simulation, battle AI, self-play training and analysis for XtraBattle"
+
+[dependencies]
+pikapro = { path = "../vendor/pikapro-engine/crates/pikapro" }
+pikapro-data = { path = "../vendor/pikapro-engine/crates/pikapro-data" }
+pikapro-protocol = { path = "../vendor/pikapro-engine/crates/pikapro-protocol" }
+pikapro-validate = { path = "../vendor/pikapro-engine/crates/pikapro-validate" }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "unwind"
+debug = false
+
+[profile.dev]
+opt-level = 2
