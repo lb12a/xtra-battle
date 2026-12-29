@@ -13,7 +13,6 @@ pub const TURN_CAP: u16 = 120;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Ko {
-    pub turn: u16,
     pub victim_side: u8,
     pub victim: u8,
     /// Attacker id and move for a direct hit.
@@ -156,7 +155,6 @@ pub fn play(s: &Setup<'_>, mut obs: Observer<'_>) -> Result<Outcome, String> {
     // Registration ids that have come in, also between two decisions.
     let shown = std::cell::Cell::new([0u8; 2]);
     let mut drain = |b: &mut Battle, out: &mut Outcome, obs: &mut Observer<'_>| {
-        let turn = b.turn();
         for e in b.drain_events() {
             match e {
                 BattleEvent::Switch { actor, hp: h, max_hp, .. } | BattleEvent::Drag { actor, hp: h, max_hp, .. } => {
@@ -181,7 +179,6 @@ pub fn play(s: &Setup<'_>, mut obs: Observer<'_>) -> Result<Outcome, String> {
                     }
                     if h == 0 {
                         out.kos.push(Ko {
-                            turn,
                             victim_side: ts as u8,
                             victim: ti as u8,
                             by: if direct { last } else { None },

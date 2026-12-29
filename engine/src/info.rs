@@ -39,9 +39,7 @@ pub struct MoveInfo {
     pub spread: bool,
     pub secondary: bool,
     pub self_drop: bool,
-    pub flinch: f32,
     pub recoil: bool,
-    pub self_destruct: bool,
 }
 
 pub struct Tables {
@@ -133,14 +131,7 @@ impl Tables {
                     spread: matches!(d.target, MoveTarget::AllAdjacent | MoveTarget::AllAdjacentFoes),
                     secondary: !d.secondaries.is_empty(),
                     self_drop: d.self_boosts.is_some_and(|b| b.stages.iter().any(|&x| x < 0)),
-                    flinch: d
-                        .secondaries
-                        .iter()
-                        .filter(|s| s.volatile_status == Some("flinch"))
-                        .map(|s| s.chance as f32 / 100.0)
-                        .fold(0.0, f32::max),
                     recoil: d.recoil.is_some(),
-                    self_destruct: d.self_destruct,
                 }
             })
             .collect();

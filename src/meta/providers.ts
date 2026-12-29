@@ -8,13 +8,14 @@ import { hash32 } from '../core/rng.ts';
 import { unzip, zip, type Store } from '../core/db.ts';
 
 const UA = { 'user-agent': 'Mozilla/5.0 (generic research client)', accept: '*/*' };
+export const RETRY = { wait: 1500 };
 async function get(url: string, ms = 30000): Promise<Response> {
   for (let k = 0; ; k++) {
     let r: Response | null = null;
     try { r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(ms) }); } catch (e) { if (k >= 2) throw e; }
     if (r?.ok) return r;
     if (r && (r.status < 500 && r.status !== 429 || k >= 2)) throw Object.assign(new Error(`HTTP ${r.status} von ${new URL(url).host}`), { status: r.status });
-    await new Promise((x) => setTimeout(x, 1500 * (k + 1)));
+    await new Promise((x) => setTimeout(x, RETRY.wait * (k + 1)));
   }
 }
 async function mapLimit<T, R>(xs: T[], n: number, f: (x: T) => Promise<R>): Promise<R[]> {

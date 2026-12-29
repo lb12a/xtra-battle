@@ -7,7 +7,7 @@ export function Dashboard() {
   const pull = () => { if (lab) api('run.events', { id: lab.runId }).then(setEv).catch(() => {}); };
   useEffect(pull, [lab?.runId]); useTopic('event', pull); useTopic('version', reload);
   return <Page title="Dashboard" sub="Stand der Optimierung, deine Teams und die Lage im Format." actions={<Btn main onClick={() => go('optimieren')}>Team optimieren</Btn>}>
-    {lab ? <Panel title={L.lab.state === 'running' ? 'Das Labor arbeitet' : 'Labor pausiert'} side={<><span>{lab.phase}</span><Btn tiny onClick={() => go('labor')}>Labor öffnen</Btn></>}><div class="grid side"><div class="col gap-l">
+    {lab ? <Panel title={L.lab.state === 'running' ? 'Das Labor arbeitet' : 'Labor pausiert'} side={<><span>{L.lab.state === 'running' ? lab.phase : `Runde ${lab.generation}`}</span><Btn tiny onClick={() => go('labor')}>Labor öffnen</Btn></>}><div class="grid side"><div class="col gap-l">
       <div><p class="dim small">Bestes Team gegen {lab.holdout ? `${lab.holdout.opponents} unberührte Endtest-Gegner` : 'die Trainingsgegner'}</p><div class="big">{pc(lab.holdout ? lab.holdout.best.rate : lab.best.rate)}</div><p class="dim">{lab.holdout && lab.promotions ? `Ausgangsteam: ${pc(lab.holdout.original.rate)}. Unterschied: ${pts(lab.holdout.diff)} Prozentpunkte (±${nf(196 * lab.holdout.se, 1)}).` : 'Noch keine belegte Verbesserung. Die Suche läuft weiter, bis du sie anhältst.'}</p></div>
       <Names list={lab.bestTeam.map((s: any) => s.species)} dex={dex} /></div>
       <dl class="facts"><Fact k="Partien">{nf(lab.games)}</Fact><Fact k="Varianten">{nf(lab.variants)}</Fact><Fact k="Verbesserungen">{lab.promotions}</Fact><Fact k="Laufzeit">{span(lab.elapsed)}</Fact></dl></div>

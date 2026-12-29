@@ -94,7 +94,7 @@ export function Line({ data, y, band, label, from, to, h = 170 }: { data: any[];
   const [at, set] = useState<number | null>(null);
   if (data.length < 2) return <p class="dim small">Sobald zwei Messpunkte vorliegen, erscheint hier der Verlauf.</p>;
   const vs = data.flatMap((d) => y.map(([k]) => d[k])), lo = from ?? Math.min(...vs) - 0.02, hi = to ?? Math.max(...vs) + 0.02, W = 700, px = (i: number) => 44 + ((W - 54) * i) / (data.length - 1), py = (v: number) => 8 + (h - 30) * (1 - (v - lo) / (hi - lo || 1));
-  const ticks = [0, 1, 2, 3].map((k) => lo + ((hi - lo) * k) / 3), p = at === null ? null : data[at];
+  const step = [0.01, 0.02, 0.05, 0.1, 0.2, 0.25].find((s) => (hi - lo) / s <= 4.5) ?? 0.5, ticks = Array.from({ length: 6 }, (_, k) => (Math.ceil(lo / step - 1e-6) + k) * step).filter((t) => t <= hi + 1e-9), p = at === null ? null : data[at];
   return <div class="col" style="gap:6px"><svg viewBox={`0 0 ${W} ${h}`} style="width:100%;height:auto;display:block" role="img" aria-label={y.map((q) => q[1]).join(' und ')} onMouseLeave={() => set(null)} onMouseMove={(e) => { const b = e.currentTarget.getBoundingClientRect(); set(Math.max(0, Math.min(data.length - 1, Math.round((((e.clientX - b.left) / b.width) * W - 44) / (W - 54) * (data.length - 1))))); }}>
     {ticks.map((t) => <g key={t}><line x1="44" x2={W - 10} y1={py(t)} y2={py(t)} stroke="var(--line)" /><text x="38" y={py(t) + 4} text-anchor="end" font-size="11" fill="var(--faint)">{nf(100 * t)} %</text></g>)}
     {band && lo < 0.5 && hi > 0.5 && <line x1="44" x2={W - 10} y1={py(0.5)} y2={py(0.5)} stroke="var(--faint)" stroke-dasharray="4 4" />}

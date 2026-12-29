@@ -18,8 +18,10 @@ pub struct SearchCfg {
     pub refine: u32,
     pub depth: u32,
     pub preview: usize,
-    /// Rounds of the first look at all team-preview plans.
+    /// Shared answers in the first look at all team-preview plans.
     pub screen: usize,
+    /// How often plans left out may come back as a better answer.
+    pub oracle: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -37,14 +39,14 @@ pub struct Agent<'a> {
 }
 
 pub fn kind_by_name(name: &str) -> Option<Kind> {
-    let s = |own, foe, first, refine, depth, preview, screen| Kind::Search(SearchCfg { own, foe, first, refine, depth, preview, screen });
+    let s = |own, foe, first, refine, depth, preview, screen, oracle| Kind::Search(SearchCfg { own, foe, first, refine, depth, preview, screen, oracle });
     Some(match name {
         "random" => Kind::Random,
         "greedy" => Kind::Greedy,
         "heuristic" => Kind::Heuristic,
-        "search-fast" => s(5, 5, 1, 0, 0, 9, 4),
-        "search" => s(7, 7, 1, 1, 0, 14, 7),
-        "search-deep" => s(9, 9, 1, 3, 1, 20, 10),
+        "search-fast" => s(5, 5, 1, 0, 0, 8, 4, 3),
+        "search" => s(7, 7, 1, 1, 0, 12, 6, 5),
+        "search-deep" => s(9, 9, 1, 3, 1, 16, 8, 8),
         _ => return None,
     })
 }
@@ -373,42 +375,68 @@ pub fn preview(a: &Agent<'_>, pb: &Battle, side: SideId, cfg: &SearchCfg, rng: &
         plans(n, bring, leads)
     });
     let (own, foe) = (&dims[side.index()], &dims[side.foe().index()]);
-    let play = |x: &Plan, y: &Plan, rng: &mut BattleRng| {
-        let mut b = pb.fork(Seed::fast(rng.next_u32() as u64));
-        let _ = b.submit(side, Choice::team(x.ids()));
-        let _ = b.submit(side.foe(), Choice::team(y.ids()));
-        settle(a, &mut b, rng);
-        let v = eval_state(a, &b);
-        if side == SideId::P1 { v } else { 1.0 - v }
-    };
-    // Screening: every plan against random answers, paired so both sides
-    // share the samples.
-    let (mut so, mut sf) = (vec![(0.0f32, 0.0f32); own.len()], vec![(0.0f32, 0.0f32); foe.len()]);
-    for _ in 0..cfg.screen {
-        for i in 0..own.len().max(foe.len()) {
-            let (x, y) = (i % own.len(), rng.random(foe.len() as u32) as usize);
-            let v = play(&own[x], &foe[y], rng);
-            so[x].0 += v;
-            so[x].1 += 1.0;
-            sf[y].0 += 1.0 - v;
-            sf[y].1 += 1.0;
+    // Own plans are rows, the foe's are columns; every pairing is looked at
+    // once and remembered.
+    let (nr, nc) = (own.len(), foe.len());
+    let mut seen = vec![f32::NAN; nr * nc];
+    let mut at = |x: usize, y: usize, rng: &mut BattleRng| -> f32 {
+        let k = x * nc + y;
+        if seen[k].is_nan() {
+            let mut b = pb.fork(Seed::fast(rng.next_u32() as u64));
+            let _ = b.submit(side, Choice::team(own[x].ids()));
+            let _ = b.submit(side.foe(), Choice::team(foe[y].ids()));
+            settle(a, &mut b, rng);
+            let v = eval_state(a, &b);
+            seen[k] = if side == SideId::P1 { v } else { 1.0 - v };
         }
-    }
-    let top = |s: &[(f32, f32)], k: usize| {
-        let mut ix: Vec<usize> = (0..s.len()).collect();
-        let m = |i: usize| (s[i].0 + 1.0) / (s[i].1 + 2.0);
-        ix.sort_unstable_by(|&p, &q| m(q).total_cmp(&m(p)));
+        seen[k]
+    };
+    let draw = |n: usize, k: usize, rng: &mut BattleRng| -> Vec<usize> {
+        let mut ix: Vec<usize> = (0..n).collect();
+        rng.shuffle(&mut ix);
         ix.truncate(k);
         ix
     };
-    let (rows, cols) = (top(&so, cfg.preview), top(&sf, cfg.preview));
-    let mut m = Vec::with_capacity(rows.len() * cols.len());
-    for &x in &rows {
-        for &y in &cols {
-            m.push(play(&own[x], &foe[y], rng));
+    let top = |v: &[f32], k: usize| {
+        let mut ix: Vec<usize> = (0..v.len()).collect();
+        ix.sort_by(|&p, &q| v[q].total_cmp(&v[p]));
+        ix.truncate(k);
+        ix
+    };
+    // First look: all plans of a side against the same few answers, so what
+    // separates two plans is the plans and not who they happened to meet.
+    let (ys, xs) = (draw(nc, cfg.screen, rng), draw(nr, cfg.screen, rng));
+    let so: Vec<f32> = (0..nr).map(|x| ys.iter().map(|&y| at(x, y, rng)).sum()).collect();
+    let sf: Vec<f32> = (0..nc).map(|y| xs.iter().map(|&x| -at(x, y, rng)).sum()).collect();
+    let (mut rows, mut cols) = (top(&so, cfg.preview), top(&sf, cfg.preview));
+    let (mut px, mut py, mut value) = (vec![], vec![], 0.5);
+    for round in 0..=cfg.oracle {
+        let mut m = Vec::with_capacity(rows.len() * cols.len());
+        for &x in &rows {
+            for &y in &cols {
+                m.push(at(x, y, rng));
+            }
         }
+        (px, py, value) = solve(&m, rows.len(), cols.len(), 300);
+        if round == cfg.oracle {
+            break;
+        }
+        // Does any plan left out do better against this answer? Then it joins.
+        let main = |ix: &[usize], p: &[f32]| ix.iter().copied().zip(p.iter().copied()).filter(|q| q.1 > 0.05).collect::<Vec<_>>();
+        let (mx, my) = (main(&rows, &px), main(&cols, &py));
+        let (wx, wy): (f32, f32) = (mx.iter().map(|q| q.1).sum(), my.iter().map(|q| q.1).sum());
+        let vo: Vec<f32> = (0..nr).map(|x| my.iter().map(|&(y, q)| q * at(x, y, rng)).sum::<f32>() / wy).collect();
+        let vf: Vec<f32> = (0..nc).map(|y| -mx.iter().map(|&(x, q)| q * at(x, y, rng)).sum::<f32>() / wx).collect();
+        let (gx, gy): (Vec<usize>, Vec<usize>) = (
+            top(&vo, 3).into_iter().filter(|x| vo[*x] > value + 0.004 && !rows.contains(x)).collect(),
+            top(&vf, 3).into_iter().filter(|y| -vf[*y] < value - 0.004 && !cols.contains(y)).collect(),
+        );
+        if gx.is_empty() && gy.is_empty() {
+            break;
+        }
+        rows.extend(gx);
+        cols.extend(gy);
     }
-    let (px, py, value) = solve(&m, rows.len(), cols.len(), 300);
     let pick = |ix: &[usize], pl: &[Plan], p: &[f32]| ix.iter().zip(p).map(|(&i, &q)| (pl[i], q)).filter(|x| x.1 > 0.02).collect::<Vec<_>>();
     Preview { own: pick(&rows, own, &px), foe: pick(&cols, foe, &py), value }
 }

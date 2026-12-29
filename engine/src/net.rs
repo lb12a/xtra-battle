@@ -13,7 +13,6 @@ pub const N_PARAMS: usize = N_MON * H1 + H1 + IN2 * H2 + H2 + H2 + 1;
 
 #[derive(Clone)]
 pub struct Model {
-    pub name: String,
     pub trained: bool,
     pub w: Vec<f32>,
     pub pol: [f32; N_ACT],
@@ -89,7 +88,7 @@ impl Model {
         init(0, N_MON * H1, N_MON);
         init(O_W2, IN2 * H2, IN2);
         init(O_W3, H2, H2 * 4);
-        Model { name: "hand".into(), trained: false, w, pol: HAND_WEIGHTS }
+        Model { trained: false, w, pol: HAND_WEIGHTS }
     }
 
     pub fn save(&self, path: &str) -> std::io::Result<()> {
@@ -125,8 +124,7 @@ impl Model {
         }
         let mut pol = [0.0; N_ACT];
         pol.copy_from_slice(&vals[N_PARAMS..]);
-        let name = std::path::Path::new(path).file_stem().map_or("model".into(), |s| s.to_string_lossy().into_owned());
-        Ok(Model { name, trained: true, w: vals[..N_PARAMS].to_vec(), pol })
+        Ok(Model { trained: true, w: vals[..N_PARAMS].to_vec(), pol })
     }
 
     fn encode(&self, f: &[f32; N_MON], out: &mut [f32; H1]) {

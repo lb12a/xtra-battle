@@ -71,6 +71,9 @@ export function quantile(p: number): number {
   return ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q) / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
 }
 
-/** z needed for the k-th promotion attempt so all attempts together stay at
- *  `alpha` (spending 6/(pi² k²) of it each time). */
-export const promotionZ = (attempt: number, alpha = 0.05): number => -quantile((alpha * 6) / (Math.PI ** 2 * Math.max(1, attempt) ** 2));
+/** z needed at each of the two looks of the k-th promotion attempt. The first
+ *  attempts share `alpha` (6/(pi² k²) of it each). Later ones never get less
+ *  than `floor`: a bar that rises for ever would end all progress, and with 1 %
+ *  a wrong promotion in a hundred attempts costs next to nothing, since a team
+ *  that is clearly worse still fails. Both looks together stay at the level. */
+export const promotionZ = (attempt: number, alpha = 0.1, floor = 0.01): number => -quantile(Math.max((alpha * 6) / (Math.PI ** 2 * Math.max(1, attempt) ** 2), floor) / 2);

@@ -39,6 +39,8 @@ export class Runs {
     lab.onEvent = (kind, text, data) => {
       this.log(lab.runId, kind, text, data);
       if (kind === 'best') this.store(teamId, lab.runId, data.team, text, data);
+      // A version that failed its final test goes, unless it is in use already.
+      if (kind === 'rollback') this.db.run('DELETE FROM versions WHERE team_id=? AND run_id=? AND hash=? AND id NOT IN (SELECT current FROM teams)', teamId, lab.runId, data.hash);
     };
   }
 

@@ -85,7 +85,10 @@ export class Lab {
   private heat = 1;
   private stall = 0;
   private attempts = 0;
+  private checks = 0;
   private promotions = 0;
+  /** The team the current best replaced, until the final test confirmed it. */
+  private previous: Entry | null = null;
   private gen = 0;
   private games = 0;
   private variants = 0;
@@ -160,8 +163,8 @@ export class Lab {
   save(): void {
     const j = {
       v: 1, rng: this.rng.s, epoch: this.epoch, blockOf: [...this.blockOf], groups: this.groups, sur: this.sur.save(), bandits: this.bandits.map((b) => b.save()), ib: this.islandBandit.save(),
-      islands: this.islands.map((i) => ({ ...i, pop: i.pop.map(entryOut) })), origin: entryOut(this.origin), best: entryOut(this.best), archive: [...this.archive].map(([k, e]) => [k, entryOut(e)]), tested: [...this.tested],
-      heat: this.heat, stall: this.stall, attempts: this.attempts, promotions: this.promotions, gen: this.gen, games: this.games, variants: this.variants, invalid: this.invalid, unfinished: this.unfinished,
+      islands: this.islands.map((i) => ({ ...i, pop: i.pop.map(entryOut) })), origin: entryOut(this.origin), best: entryOut(this.best), previous: this.previous && entryOut(this.previous), archive: [...this.archive].map(([k, e]) => [k, entryOut(e)]), tested: [...this.tested],
+      heat: this.heat, stall: this.stall, attempts: this.attempts, checks: this.checks, promotions: this.promotions, gen: this.gen, games: this.games, variants: this.variants, invalid: this.invalid, unfinished: this.unfinished,
       elapsed: this.elapsedNow(), holdout: this.holdout, visits: [...this.world.visits], weak: this.world.weak, weakGen: this.weakGen, weakHash: this.weakHash, weakRound: this.weakRound, advGen: this.advGen,
     };
     this.db.run('UPDATE runs SET checkpoint=?, summary=?, updated=? WHERE id=?', zip(j), JSON.stringify(this.summary()), Date.now(), this.runId);
@@ -176,8 +179,9 @@ export class Lab {
     this.bandits.forEach((b, i) => b.restore(j.bandits[i])); this.islandBandit.restore(j.ib);
     this.islands = j.islands.map((i: any) => ({ ...i, pop: i.pop.map(entryIn) }));
     this.origin = entryIn(j.origin); this.best = j.best.hash === j.origin.hash ? this.origin : entryIn(j.best);
+    this.previous = j.previous ? (j.previous.hash === j.origin.hash ? this.origin : entryIn(j.previous)) : null;
     this.archive = new Map(j.archive.map(([k, e]: any) => [k, entryIn(e)])); this.tested = new Set(j.tested);
-    Object.assign(this, { heat: j.heat, stall: j.stall, attempts: j.attempts, promotions: j.promotions, gen: j.gen, games: j.games, variants: j.variants, invalid: j.invalid, unfinished: j.unfinished, elapsed: j.elapsed, holdout: j.holdout, weakGen: j.weakGen, weakHash: j.weakHash, weakRound: j.weakRound, advGen: j.advGen });
+    Object.assign(this, { heat: j.heat, stall: j.stall, attempts: j.attempts, checks: j.checks ?? 0, promotions: j.promotions, gen: j.gen, games: j.games, variants: j.variants, invalid: j.invalid, unfinished: j.unfinished, elapsed: j.elapsed, holdout: j.holdout, weakGen: j.weakGen, weakHash: j.weakHash, weakRound: j.weakRound, advGen: j.advGen });
     this.rng.s = j.rng;
     this.makeWorld();
     this.world.visits = new Map(j.visits); this.world.weak = j.weak;
@@ -363,34 +367,46 @@ export class Lab {
     const t = list.filter((x) => x.hash !== this.best.hash && !this.tested.has(`${x.hash}:${this.best.hash}`) && x.score.games >= 600)
       .map((x) => { const d = paired(x.cells, this.best.cells, this.weights); return { x, d }; }).filter((q) => q.d.z > 0.9 && q.d.diff > 0.004).sort((a, b) => b.d.z - a.d.z)[0];
     if (!t) { this.stall++; return; }
+    // Marked as tested only once it is: a pause in between loses nothing.
+    const key = `${t.x.hash}:${this.best.hash}`;
+    // The best of many looks better than it is. Fresh games on the training
+    // opponents sort out the lucky ones before a real attempt is spent.
+    this.phase = 'Kandidat nachmessen';
+    const known = this.pool.filter((o) => o.split === 'train').map((o) => o.id);
+    const again = await this.fight([{ e: t.x, ops: known }, { e: this.best, ops: known }], 4, 3_000_000 + ++this.checks, this.cfg.agent);
+    const fresh = again.map((ms) => new Map(ms.map((m) => [m.b, cellOf(m)])));
+    [t.x, this.best].forEach((x, i) => { for (const [id, c] of fresh[i]) merge(x.cells, id, c); x.score = score(x.cells, this.weights); });
+    const f = paired(fresh[0], fresh[1], this.weights), now = paired(t.x.cells, this.best.cells, this.weights);
+    t.x.diff = now.diff; t.x.se = now.se;
+    this.record(t.x, 'nachgemessen');
+    if (f.z < 0.3 || now.z < 0.9) { this.tested.add(key); this.stall++; return; }
     this.phase = 'Entscheidung auf getrennten Gegnern';
-    this.tested.add(`${t.x.hash}:${this.best.hash}`);
-    this.attempts++;
-    const need = promotionZ(this.attempts, this.cfg.alpha);
+    const need = promotionZ(this.attempts + 1, this.cfg.alpha);
     const ids = this.pool.filter((o) => o.split === 'select' && REAL.includes(o.category)).map((o) => o.id);
     const a = new Map<number, Cell>(), b = new Map<number, Cell>();
-    let d = { diff: 0, se: 1, n: 0, z: 0 };
-    const rounds = 3;
-    for (let r = 0; r < rounds; r++) {
-      const res = await this.fight([{ e: t.x, ops: ids }, { e: this.best, ops: ids }], 8, 5_000_000 + this.attempts * 100 + r + this.promotions * 100_000, this.cfg.agent);
+    let d = { diff: 0, se: 1, n: 0, z: 0 }, won = false;
+    // Success is judged twice, after 24 and 72 games per opponent. In between
+    // a test only ends early when there is nothing left to hope for.
+    for (let r = 1; r <= 9 && !won; r++) {
+      const res = await this.fight([{ e: t.x, ops: ids }, { e: this.best, ops: ids }], 8, 5_000_000 + this.checks * 100 + r, this.cfg.agent);
       for (const m of res[0]) merge(a, m.b, cellOf(m));
       for (const m of res[1]) merge(b, m.b, cellOf(m));
       d = paired(a, b, this.weights);
-      // Early exits only downwards: success is judged once, on all games.
-      if (d.z < 0.2 && r >= 1 || d.z < -1) break;
+      if (r === 3 || r === 9) won = d.z >= need && d.diff >= this.cfg.minGain;
+      if (!won && d.z < (r === 1 ? -1 : r < 3 ? 0 : r < 6 ? 0.6 : 1)) break;
     }
-    const full = played([...a.values()][0] ?? { w: 0, l: 0, t: 0, u: 0 }) >= 8 * rounds - 2;
+    this.tested.add(key); this.attempts++;
     const sa = score(a, this.weights), sb = score(b, this.weights);
     const data = { diff: d.diff, se: d.se, z: d.z, need, games: sa.games, rate: sa.rate, before: sb.rate, hash: t.x.hash, change: describe(this.best.team, t.x.team) };
-    if (full && d.z >= need && d.diff >= this.cfg.minGain) {
-      const old = this.best;
+    if (won) {
+      this.previous = this.best; this.holdout = null;
       this.best = t.x;
       this.promotions++;
       this.islandBandit.reward(ISLANDS[t.x.island].name, 1); this.bandits[t.x.island].reward(t.x.op, 1);
       this.heat = 1; this.stall = 0; this.attempts = 0;
       this.record(t.x, 'best');
       this.onEvent('best', `Neues bestes Team: ${pp(d.diff)} Prozentpunkte besser auf ${ids.length} getrennten Gegnern (${sa.games.toLocaleString('de-DE')} Partien). ${data.change}`, { ...data, team: t.x.team, island: ISLANDS[t.x.island].name, op: OPS[t.x.op] ?? t.x.op });
-      await this.finalTest(old);
+      await this.finalTest();
     } else {
       this.stall++;
       this.record(t.x, 'geprüft');
@@ -400,7 +416,8 @@ export class Lab {
 
   /** Measures on opponents no decision ever used, with the stronger AI. A
    *  clear loss there undoes the promotion. */
-  async finalTest(old: Entry | null): Promise<void> {
+  private async finalTest(): Promise<void> {
+    const old = this.previous;
     this.phase = 'Endtest auf unberührten Gegnern';
     const ids = this.pool.filter((o) => o.split === 'holdout' && REAL.includes(o.category)).map((o) => o.id);
     if (ids.length < 10) return;
@@ -408,15 +425,19 @@ export class Lab {
     const cells = xs.map(() => new Map<number, Cell>());
     const r = await this.fight(xs.map((e) => ({ e, ops: ids })), 10, 9_000_000 + this.gen, this.cfg.finalAgent);
     r.forEach((ms, i) => { for (const m of ms) merge(cells[i], m.b, cellOf(m)); });
-    const d = paired(cells[0], cells[1], this.weights);
-    this.holdout = { original: score(cells[1], this.weights), best: score(cells[0], this.weights), diff: d.diff, se: d.se, hash: this.best.hash, agent: typeof this.cfg.finalAgent === 'string' ? this.cfg.finalAgent : this.cfg.finalAgent.kind, opponents: ids.length, at: Date.now() };
-    if (old) {
-      const back = paired(cells[0], cells[old === this.origin ? 1 : 2], this.weights);
-      if (back.z < -2) {
-        this.best = old; this.promotions--;
-        this.holdout = null;
-        this.onEvent('rollback', `Zurückgenommen: Im Endtest war das neue Team ${pp(-back.diff)} Prozentpunkte schlechter als das vorige.`, {});
-      }
+    const result = (k: number): Holdout => {
+      const d = paired(cells[k], cells[1], this.weights);
+      return { original: score(cells[1], this.weights), best: score(cells[k], this.weights), diff: d.diff, se: d.se, hash: xs[k].hash, agent: typeof this.cfg.finalAgent === 'string' ? this.cfg.finalAgent : this.cfg.finalAgent.kind, opponents: ids.length, at: Date.now() };
+    };
+    this.holdout = result(0);
+    this.previous = null;
+    if (!old) return;
+    const k = old === this.origin ? 1 : 2, back = paired(cells[0], cells[k], this.weights);
+    if (back.z < -2) {
+      const wrong = this.best;
+      this.best = old; this.promotions--;
+      this.holdout = result(k);
+      this.onEvent('rollback', `Zurückgenommen: Im Endtest war das neue Team ${pp(-back.diff)} Prozentpunkte schlechter als das vorige.`, { hash: wrong.hash });
     }
   }
 
@@ -606,7 +627,7 @@ export class Lab {
     this.stopFlag = false; this.started = Date.now(); this.rate = [];
     try {
       if (!this.best.score.games) { this.phase = 'Ausgangsteam messen'; await this.race([this.best], this.cfg.blocks); this.keep(this.best); this.point(); }
-      if (!this.holdout) await this.finalTest(null);
+      if (!this.holdout) await this.finalTest();
       for (let k = 0; k < maxGenerations && !this.stopFlag; k++) {
         await this.study();
         await this.generation();
