@@ -1,5 +1,6 @@
 // Fills in what isn't known about an opponent from teams that were really
 // played, and says which parts are a guess.
+import { tx } from '../core/i18n.ts';
 import type { Store } from '../core/db.ts';
 import { loadFormat } from '../core/formats.ts';
 import { toID } from '../core/ps.ts';
@@ -17,8 +18,8 @@ export function scout(db: Store, format: string, partial: Partial<PSet>[]): Scou
   const teams = metaTeams(db, format);
   const world = { f, format, lib, prior: getPrior(db, format), meta, rng, visits: new Map() } as unknown as World;
   const want = partial.filter((p) => p.species).map((p) => ({ ...p, species: f.dex.species.get(p.species).name as string }));
-  if (!want.length) throw new Error('Nenne mindestens ein Pokémon.');
-  for (const p of want) if (!f.species.has(toID(p.species))) throw new Error(`${p.species} ist in diesem Format nicht erlaubt.`);
+  if (!want.length) throw new Error(tx`Name at least one Pokémon.`);
+  for (const p of want) if (!f.species.has(toID(p.species))) throw new Error(tx`${p.species} is not allowed in this format.`);
   const ids = want.map((p) => toID(p.species));
   const near = teams.map((t) => ({ t, shared: ids.filter((i) => t.species.split('+').includes(i)).length })).filter((x) => x.shared > 0).sort((a, b) => b.shared - a.shared || b.t.quality - a.t.quality);
   const added: string[] = [];
@@ -38,7 +39,7 @@ export function scout(db: Store, format: string, partial: Partial<PSet>[]): Scou
     const fits = all.filter((x) => (!p.item || toID(x.set.item) === toID(p.item)) && (!p.ability || toID(x.set.ability) === toID(p.ability)) && (p.moves ?? []).every((m) => x.set.moves.some((y) => toID(y) === toID(m))) && (p.item || !used.has(x.set.item)));
     // Weigh sets by how alike the rest of their team is.
     const best = fits[0]?.set ?? buildSet(world, p.species!, used);
-    if (!best) throw new Error(`Für ${p.species} ließ sich kein Set finden.`);
+    if (!best) throw new Error(tx`No set could be found for ${p.species}.`);
     const moves = [...new Set([...(p.moves ?? []), ...best.moves])].slice(0, 4);
     const hasPoints = p.points && Object.values(p.points).some((x) => x > 0);
     const s: PSet = { ...best, species: p.species!, item: p.item || best.item, ability: p.ability || best.ability, nature: p.nature && p.nature !== 'Serious' ? p.nature : best.nature, moves, points: { ...(hasPoints ? p.points! : best.points) }, level: f.profile.level };
@@ -46,7 +47,7 @@ export function scout(db: Store, format: string, partial: Partial<PSet>[]): Scou
     const share = (test: (x: PSet) => boolean) => all.filter((x) => test(x.set)).reduce((a, x) => a + x.weight, 0) / W;
     guesses.push({
       species: s.species, known: [...(p.item ? [p.item] : []), ...(p.ability ? [p.ability] : []), ...(p.moves ?? [])],
-      guessed: [...(!p.item ? [{ field: s.item, share: share((x) => x.item === s.item) }] : []), ...(!p.ability ? [{ field: s.ability, share: share((x) => x.ability === s.ability) }] : []), ...moves.filter((m) => !(p.moves ?? []).some((q) => toID(q) === toID(m))).map((m) => ({ field: m, share: share((x) => x.moves.includes(m)) })), ...(hasPoints ? [] : [{ field: 'Punkteverteilung', share: 0 }])],
+      guessed: [...(!p.item ? [{ field: s.item, share: share((x) => x.item === s.item) }] : []), ...(!p.ability ? [{ field: s.ability, share: share((x) => x.ability === s.ability) }] : []), ...moves.filter((m) => !(p.moves ?? []).some((q) => toID(q) === toID(m))).map((m) => ({ field: m, share: share((x) => x.moves.includes(m)) })), ...(hasPoints ? [] : [{ field: tx`Stat spread`, share: 0 }])],
       alternatives: fits.slice(1, 4).map((x) => ({ set: x.set, share: x.weight / W })),
     });
     return s;

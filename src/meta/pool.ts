@@ -1,6 +1,7 @@
 // The opponents a team is measured against, in three groups that never mix:
 // "train" steers the search, "select" decides promotions, "holdout" only
 // measures and is never used to choose anything.
+import { tx } from '../core/i18n.ts';
 import type { Store } from '../core/db.ts';
 import { loadFormat } from '../core/formats.ts';
 import { hash32, Rng } from '../core/rng.ts';
@@ -17,7 +18,7 @@ export interface Opponent { id: number; hash: string; team: Team; category: Oppo
 /** Share of the training score each category gets. Real teams dominate. */
 export const SHARE: Record<OpponentCategory, number> = { meta: 0.5, tournament: 0.25, offmeta: 0.08, ai: 0.07, adversarial: 0.06, random: 0.04 };
 export const REAL: OpponentCategory[] = ['meta', 'tournament', 'offmeta'];
-export const CATEGORY_LABEL: Record<OpponentCategory, string> = { meta: 'Meta', tournament: 'Turnier', ai: 'KI-Teams', adversarial: 'Kontermannschaften', offmeta: 'Außenseiter', random: 'Realistisch gemischt' };
+export const CATEGORY_LABEL: Record<OpponentCategory, string> = { meta: 'Meta', tournament: 'Tournament', ai: 'AI teams', adversarial: 'Counter teams', offmeta: 'Outsiders', random: 'Realistic mixes' };
 
 const nice = (t: Team): string => t.slice(0, 3).map((s) => s.species).join(', ');
 
@@ -47,7 +48,7 @@ export function rebuildPool(db: Store, format: string): { total: number; train: 
   const f = loadFormat(format);
   completeLadder(db, format);
   const list = metaTeams(db, format);
-  if (list.length < 20) throw new Error('Für dieses Format sind noch zu wenige echte Teams gespeichert. Aktualisiere zuerst die Metadaten.');
+  if (list.length < 20) throw new Error(tx`Too few real teams are stored for this format. Update the metagame data first.`);
   const usage = new Map<string, number>();
   for (const t of list) for (const s of t.team) usage.set(toID(s.species), (usage.get(toID(s.species)) ?? 0) + 1 / list.length);
   const groups = new Map<string, MetaTeam[]>();
@@ -74,10 +75,10 @@ export function rebuildPool(db: Store, format: string): { total: number; train: 
     const category: OpponentCategory = rare >= 3 ? 'offmeta' : best[0].source === 'ladder' || ts.length >= 2 || best[0].placing !== null && best[0].placing <= 8 || (best[0].rating ?? 0) >= 1600 ? 'meta' : 'tournament';
     // Up to three versions of a common team keep its real variety.
     const pick = best.filter((t, i) => best.findIndex((x) => x.hash === t.hash) === i).slice(0, Math.min(3, Math.ceil(ts.length / 4)));
-    for (const t of pick) rows.push([format, t.hash, JSON.stringify(t.team), category, split, weight / pick.length, nice(t.team), t.archetype, t.source === 'ladder' ? `${t.event}, Wertung ${t.rating ?? 'unbekannt'}` : t.source === 'replay' ? `Rangliste, Wertung ${t.rating ?? 'unbekannt'}` : `${t.event}${t.placing ? `, Platz ${t.placing}` : ''}`]);
+    for (const t of pick) rows.push([format, t.hash, JSON.stringify(t.team), category, split, weight / pick.length, nice(t.team), t.archetype, t.source === 'ladder' ? tx`${t.event}, rating ${t.rating ?? tx`unknown`}` : t.source === 'replay' ? tx`Ladder, rating ${t.rating ?? tx`unknown`}` : `${t.event}${t.placing ? tx`, place ${t.placing}` : ''}`]);
   }
   const rnd = realistic(db, format, 60, 77);
-  rnd.forEach((t, i) => rows.push([format, teamHash(t), JSON.stringify(t), 'random', i % 9 < 5 ? 'train' : i % 9 < 7 ? 'select' : 'holdout', 1, nice(t), archetype(f, t), 'Aus echten Sets und typischen Partnern gemischt']));
+  rnd.forEach((t, i) => rows.push([format, teamHash(t), JSON.stringify(t), 'random', i % 9 < 5 ? 'train' : i % 9 < 7 ? 'select' : 'holdout', 1, nice(t), archetype(f, t), tx`Mixed from real sets and common partners`]));
   db.tx(() => {
     db.run("UPDATE opponents SET active=0 WHERE format=? AND category NOT IN ('ai','adversarial')", format);
     for (const r of rows) db.run(`INSERT INTO opponents(format,hash,team,category,split,weight,label,archetype,origin,created) VALUES(?,?,?,?,?,?,?,?,?,?)

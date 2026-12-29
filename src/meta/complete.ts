@@ -1,6 +1,7 @@
 // Some formats have no public team lists, only ladder previews that name six
 // Pokémon. This fills in their sets from Smogon usage. Such teams are marked
 // with the source "ladder" and are dropped once enough real lists exist.
+import { tx } from '../core/i18n.ts';
 import type { Store } from '../core/db.ts';
 import { loadFormat } from '../core/formats.ts';
 import { toID } from '../core/ps.ts';
@@ -55,7 +56,7 @@ export function completeLadder(db: Store, format: string): number {
     db.run("DELETE FROM meta_teams WHERE format=? AND source='ladder'", format);
     for (const [ref, r, team] of out) {
       const guessed = team.filter((s) => !prior.mons[toID(s.species)]).map((s) => s.species);
-      db.run('INSERT INTO meta_teams VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0)', ref, format, 'ladder', teamHash(team), r.species, JSON.stringify(team), `Showdown-Rangliste, Sets nach Smogon ${prior.month} ergänzt${guessed.length ? `, ${guessed.join(' und ')} geschätzt` : ''}`, r.date, null, null, r.w, r.l, r.rating);
+      db.run('INSERT INTO meta_teams VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0)', ref, format, 'ladder', teamHash(team), r.species, JSON.stringify(team), tx`Showdown ladder, sets filled in from Smogon ${prior.month}${guessed.length ? tx`, ${guessed.join(tx` and `)} estimated` : ''}`, r.date, null, null, r.w, r.l, r.rating);
     }
   });
   return out.length;

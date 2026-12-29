@@ -1,4 +1,5 @@
 // Speed and survival benchmarks for one set, from exact stats and real damage.
+import { tx } from '../core/i18n.ts';
 import { loadFormat, megaOf, pointsUsed, statOf } from '../core/formats.ts';
 import { pack } from '../core/team.ts';
 import type { PSet, StatId } from '../core/types.ts';
@@ -22,7 +23,7 @@ export interface Survival { now: number; move: string; stat: StatId; options: { 
  *  in the simulator. */
 export async function survival(e: Engine, format: string, attacker: PSet, defender: PSet, move: string, opts: any, goal = 0.99): Promise<Survival> {
   const f = loadFormat(format), mv = f.dex.moves.get(move);
-  if (!mv.exists || mv.category === 'Status') throw new Error('Wähle eine Attacke, die Schaden macht.');
+  if (!mv.exists || mv.category === 'Status') throw new Error(tx`Choose a move that deals damage.`);
   const stat: StatId = mv.overrideDefensiveStat === 'def' || (mv.category === 'Physical' && mv.overrideDefensiveStat !== 'spd') ? 'def' : 'spd';
   const unit = f.profile.statSystem === 'points' ? 1 : 4, max = f.profile.maxPerStat;
   const others = pointsUsed(defender.points) - defender.points.hp - defender.points[stat], room = f.profile.totalPoints - others;

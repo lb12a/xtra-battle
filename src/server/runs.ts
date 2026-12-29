@@ -1,5 +1,6 @@
 // Starts, pauses, resumes and restores laboratory runs. One run works at a
 // time; its state is always on disk.
+import { tx } from '../core/i18n.ts';
 import type { Store } from '../core/db.ts';
 import { check, normalise } from '../core/locks.ts';
 import { teamHash } from '../core/team.ts';
@@ -26,8 +27,8 @@ export class Runs {
   }
 
   private watch(): void {
-    if (this.gov.paused && this.state === 'running') { this.auto = true; this.log(this.lab!.runId, 'pause', `Automatisch pausiert: ${this.gov.paused}.`); void this.pause(); }
-    else if (!this.gov.paused && this.auto && this.state === 'paused' && this.lab) { this.auto = false; this.log(this.lab.runId, 'resume', 'Automatisch fortgesetzt.'); void this.resume(this.lab.runId); }
+    if (this.gov.paused && this.state === 'running') { this.auto = true; this.log(this.lab!.runId, 'pause', tx`Paused automatically: ${this.gov.paused}.`); void this.pause(); }
+    else if (!this.gov.paused && this.auto && this.state === 'paused' && this.lab) { this.auto = false; this.log(this.lab.runId, 'resume', tx`Resumed automatically.`); void this.resume(this.lab.runId); }
   }
 
   log(run: number, kind: string, text: string, data: any = {}): void {
@@ -50,17 +51,17 @@ export class Runs {
     const t = this.db.get('SELECT * FROM teams WHERE id=?', teamId);
     if (!t) return;
     const orig = JSON.parse(this.db.get('SELECT team FROM versions WHERE id=?', t.current)!.team) as Team;
-    if (check(orig, team, normalise(JSON.parse(t.constraints), orig), t.format).length) { this.log(runId, 'warn', 'Ein Ergebnis passt nicht mehr zu den aktuellen Sperren und wurde nicht als Version gespeichert.'); return; }
+    if (check(orig, team, normalise(JSON.parse(t.constraints), orig), t.format).length) { this.log(runId, 'warn', tx`A result no longer matches the current locks and was not saved as a version.`); return; }
     const h = teamHash(team);
     if (this.db.get('SELECT 1 FROM versions WHERE team_id=? AND hash=?', teamId, h)) return;
-    this.db.run('INSERT INTO versions(team_id,parent,hash,team,label,source,run_id,stats,created) VALUES(?,?,?,?,?,?,?,?,?)', teamId, t.current, h, JSON.stringify(team), `Optimiert (Lauf ${runId})`, 'lab', runId, JSON.stringify({ diff: data.diff, se: data.se, games: data.games, rate: data.rate, change: data.change }), Date.now());
+    this.db.run('INSERT INTO versions(team_id,parent,hash,team,label,source,run_id,stats,created) VALUES(?,?,?,?,?,?,?,?,?)', teamId, t.current, h, JSON.stringify(team), tx`Optimized (run ${runId})`, 'lab', runId, JSON.stringify({ diff: data.diff, se: data.se, games: data.games, rate: data.rate, change: data.change }), Date.now());
     this.onChange('version', { teamId, text });
   }
 
   start(teamId: number, cfg: Partial<LabConfig> = {}): number {
-    if (this.state === 'running' || this.state === 'pausing') throw new Error('Es läuft bereits eine Optimierung. Pausiere sie zuerst.');
+    if (this.state === 'running' || this.state === 'pausing') throw new Error(tx`An optimization is already running. Pause it first.`);
     const t = this.db.get('SELECT * FROM teams WHERE id=?', teamId);
-    if (!t) throw new Error('Team nicht gefunden.');
+    if (!t) throw new Error(tx`Team not found.`);
     const team = JSON.parse(this.db.get('SELECT team FROM versions WHERE id=?', t.current)!.team) as Team;
     const c: Constraints = normalise(JSON.parse(t.constraints), team);
     if (!this.db.get('SELECT 1 FROM opponents WHERE format=? AND active=1', t.format)) rebuildPool(this.db, t.format);
@@ -70,14 +71,14 @@ export class Runs {
     this.wire(lab, teamId);
     try { lab.init(); } catch (err) { this.db.run('DELETE FROM runs WHERE id=?', id); this.db.run('DELETE FROM candidates WHERE run_id=?', id); throw err; }
     this.lab = lab;
-    this.log(id, 'start', 'Optimierung gestartet.');
+    this.log(id, 'start', tx`Optimization started.`);
     this.go();
     return id;
   }
 
   private load(id: number): Lab {
     const r = this.db.get('SELECT * FROM runs WHERE id=?', id);
-    if (!r) throw new Error('Lauf nicht gefunden.');
+    if (!r) throw new Error(tx`Run not found.`);
     const j = JSON.parse(r.config);
     const lab = new Lab(this.db, this.e, id, r.format, j.original, j.constraints, { ...LAB_DEFAULTS, ...j.config });
     this.wire(lab, r.team_id);
@@ -92,7 +93,7 @@ export class Runs {
     if (this.state === 'running') return;
     await this.work;
     this.open(id);
-    this.log(id, 'resume', 'Fortgesetzt.');
+    this.log(id, 'resume', tx`Resumed.`);
     this.go();
   }
 
@@ -100,7 +101,7 @@ export class Runs {
     const lab = this.lab!;
     this.state = 'running'; this.error = ''; this.gov.active = true;
     this.db.run("UPDATE runs SET state='running' WHERE id=?", lab.runId);
-    this.work = lab.run().catch((err) => { this.error = (err as Error).message; this.log(lab.runId, 'error', `Angehalten wegen eines Fehlers: ${this.error}`); }).then(() => {
+    this.work = lab.run().catch((err) => { this.error = (err as Error).message; this.log(lab.runId, 'error', tx`Stopped because of an error: ${this.error}`); }).then(() => {
       this.state = 'paused'; this.gov.active = false;
       this.db.run("UPDATE runs SET state='paused', updated=? WHERE id=?", Date.now(), lab.runId);
       this.onChange('state');
@@ -120,7 +121,7 @@ export class Runs {
     if (this.lab?.runId === id) { await this.pause(); this.lab = null; this.state = 'idle'; }
     this.auto = false;
     this.db.run("UPDATE runs SET state='done', updated=? WHERE id=?", Date.now(), id);
-    this.log(id, 'stop', 'Beendet.');
+    this.log(id, 'stop', tx`Finished.`);
   }
 
   snapshot(): LabSnapshot | null { return this.lab ? this.lab.snapshot(this.state) : null; }

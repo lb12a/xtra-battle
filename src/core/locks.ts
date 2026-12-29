@@ -1,5 +1,6 @@
 // The rules engine for protected properties. Every candidate passes through
 // `violations` before it is simulated, stored or exported.
+import { tx } from './i18n.ts';
 import { loadFormat, pointsUsed } from './formats.ts';
 import { toID } from './ps.ts';
 import { STATS, type Constraints, type PSet, type SetLock, type Team } from './types.ts';
@@ -46,21 +47,21 @@ export function violations(original: Team, team: Team, c: Constraints): string[]
     const l = c.locks[i];
     if (!pinned(l)) return;
     const s = team[at[i]];
-    if (!s) { out.push(`${o.species} fehlt, ist aber gesperrt.`); return; }
-    if (l.item && toID(s.item) !== toID(o.item)) out.push(`${o.species}: Item ist gesperrt (${o.item}).`);
-    if (l.ability && toID(s.ability) !== toID(o.ability)) out.push(`${o.species}: Fähigkeit ist gesperrt (${o.ability}).`);
-    if (l.nature && toID(s.nature) !== toID(o.nature)) out.push(`${o.species}: Wesen ist gesperrt (${o.nature}).`);
-    if (l.points && STATS.some((k) => s.points[k] !== o.points[k])) out.push(`${o.species}: Stat-Verteilung ist gesperrt.`);
-    for (const m of l.moves) if (!s.moves.some((x) => toID(x) === toID(m))) out.push(`${o.species}: Attacke ${m} ist gesperrt.`);
+    if (!s) { out.push(tx`${o.species} is missing but locked.`); return; }
+    if (l.item && toID(s.item) !== toID(o.item)) out.push(tx`${o.species}: the item is locked (${o.item}).`);
+    if (l.ability && toID(s.ability) !== toID(o.ability)) out.push(tx`${o.species}: the ability is locked (${o.ability}).`);
+    if (l.nature && toID(s.nature) !== toID(o.nature)) out.push(tx`${o.species}: the nature is locked (${o.nature}).`);
+    if (l.points && STATS.some((k) => s.points[k] !== o.points[k])) out.push(tx`${o.species}: the stat spread is locked.`);
+    for (const m of l.moves) if (!s.moves.some((x) => toID(x) === toID(m))) out.push(tx`${o.species}: the move ${m} is locked.`);
   });
   const has = (sp: string) => team.some((s) => toID(s.species) === toID(sp));
-  for (const m of c.mustInclude) if (!has(m)) out.push(`${m} muss im Team sein.`);
-  for (const g of c.anyOf) if (!g.some(has)) out.push(`Eines von ${g.join(', ')} muss im Team sein.`);
-  for (const m of c.mustNotInclude) if (has(m)) out.push(`${m} ist ausgeschlossen.`);
-  for (const it of c.bannedItems) if (team.some((s) => toID(s.item) === toID(it))) out.push(`Item ${it} ist ausgeschlossen.`);
+  for (const m of c.mustInclude) if (!has(m)) out.push(tx`${m} must be on the team.`);
+  for (const g of c.anyOf) if (!g.some(has)) out.push(tx`One of ${g.join(', ')} must be on the team.`);
+  for (const m of c.mustNotInclude) if (has(m)) out.push(tx`${m} is excluded.`);
+  for (const it of c.bannedItems) if (team.some((s) => toID(s.item) === toID(it))) out.push(tx`The item ${it} is excluded.`);
   if (c.maxReplaced !== null) {
     const kept = original.filter((o) => has(o.species)).length;
-    if (original.length - kept > c.maxReplaced) out.push(`Höchstens ${c.maxReplaced} Pokémon dürfen ersetzt werden.`);
+    if (original.length - kept > c.maxReplaced) out.push(tx`At most ${c.maxReplaced} Pokémon may be replaced.`);
   }
   return out;
 }
@@ -71,7 +72,7 @@ export function check(original: Team, team: Team, c: Constraints, formatId: stri
   if (v.length) return v;
   const f = loadFormat(formatId);
   for (const s of team) {
-    if (pointsUsed(s.points) > f.profile.totalPoints) return [`${s.species}: zu viele Punkte verteilt.`];
+    if (pointsUsed(s.points) > f.profile.totalPoints) return [tx`${s.species}: too many points spent.`];
   }
   return f.validate(team);
 }

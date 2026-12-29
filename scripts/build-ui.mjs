@@ -1,9 +1,10 @@
 import esbuild from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
-const root = path.resolve(import.meta.dirname, '..'), out = path.join(root, 'ui/dist');
+const root = path.resolve(import.meta.dirname, '..'), out = path.join(root, 'ui/dist'), src = (f) => path.join(root, 'ui', f);
 fs.mkdirSync(out, { recursive: true });
-const opts = { entryPoints: [path.join(root, 'ui/app.tsx'), path.join(root, 'ui/app.css')], outdir: out, bundle: true, minify: !process.argv.includes('--dev'), format: 'esm', target: 'es2022', jsx: 'automatic', jsxImportSource: 'preact', logLevel: 'warning', legalComments: 'none' };
+const opts = { entryPoints: ['app.tsx', 'app.css', 'splash.ts', 'splash.css'].map(src), outdir: out, bundle: true, minify: !process.argv.includes('--dev'), format: 'esm', target: 'es2022', jsx: 'automatic', jsxImportSource: 'preact', loader: { '.svg': 'text', '.woff2': 'file' }, assetNames: '[name]', logLevel: 'warning', legalComments: 'none' };
 if (process.argv.includes('--watch')) { const c = await esbuild.context(opts); await c.watch(); } else await esbuild.build(opts);
-fs.copyFileSync(path.join(root, 'ui/index.html'), path.join(out, 'index.html'));
-fs.copyFileSync(path.join(root, 'ui/icon.svg'), path.join(out, 'icon.svg'));
+const logo = fs.readFileSync(src('icon.svg'), 'utf8').trim();
+fs.writeFileSync(path.join(out, 'index.html'), fs.readFileSync(src('index.html'), 'utf8').replace('<!--logo-->', () => logo));
+fs.copyFileSync(src('icon.svg'), path.join(out, 'icon.svg'));

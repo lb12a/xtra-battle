@@ -1,5 +1,6 @@
 // Self-play training. A new network replaces the current one only after it has
 // beaten it in a league match on fresh seeds, never because its loss is lower.
+import { tx } from '../core/i18n.ts';
 import path from 'node:path';
 import fs from 'node:fs';
 import type { Store } from '../core/db.ts';
@@ -44,15 +45,15 @@ export class Trainer {
     // Nothing trained on this computer yet: start with the network that ships
     // with the program, else with the hand-written evaluation.
     const shipped = path.join(ROOT, 'engine/models', `${this.format}.bin`);
-    if (fs.existsSync(shipped)) { try { await this.e.configure({ op: 'model', name: 'current', path: shipped }); return 'Mitgeliefertes Netz'; } catch { /* other network size */ } }
+    if (fs.existsSync(shipped)) { try { await this.e.configure({ op: 'model', name: 'current', path: shipped }); return tx`Bundled network`; } catch { /* other network size */ } }
     await this.e.configure({ op: 'model', name: 'current' });
-    return 'Handregeln';
+    return tx`hand-written rules`;
   }
 
   async step(games: number, seed: number, kind = 'search-fast', prio = 0, epochs = 2): Promise<TrainStep> {
     const t0 = Date.now();
     const pool = loadPool(this.db, this.format).filter((o) => o.split === 'train');
-    if (pool.length < 10) throw new Error('Zu wenige Teams für das Training.');
+    if (pool.length < 10) throw new Error(tx`Too few teams for training.`);
     const teams = pool.map((o) => pack(o.team));
     const n = (this.db.get('SELECT MAX(id) n FROM models')?.n ?? 0) + 1;
     const name = `${this.format}-${String(n).padStart(4, '0')}`;

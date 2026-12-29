@@ -6,11 +6,11 @@ import type { Team } from '../core/types.ts';
 
 export type Role = 'tailwind' | 'trickroom' | 'fakeout' | 'redirect' | 'intimidate' | 'protect' | 'priority' | 'spread' | 'pivot' | 'speeddrop' | 'setup' | 'weather' | 'terrain' | 'screens' | 'heal' | 'sleep' | 'taunt' | 'guard';
 export const ROLE_LABEL: Record<Role, string> = {
-  tailwind: 'Rückenwind', trickroom: 'Bizarroraum', fakeout: 'Mogelhieb', redirect: 'Umlenkung', intimidate: 'Bedroher', protect: 'Schutz', priority: 'Prioritätsangriff',
-  spread: 'Flächenangriff', pivot: 'Wechselangriff', speeddrop: 'Tempo senken', setup: 'Aufbau', weather: 'Wetter', terrain: 'Feld', screens: 'Schilde', heal: 'Heilung', sleep: 'Schlaf', taunt: 'Verhöhner', guard: 'Teamschutz',
+  tailwind: 'Tailwind', trickroom: 'Trick Room', fakeout: 'Fake Out', redirect: 'Redirection', intimidate: 'Intimidate', protect: 'Protect', priority: 'Priority',
+  spread: 'Spread damage', pivot: 'Pivoting', speeddrop: 'Speed drops', setup: 'Setup', weather: 'Weather', terrain: 'Terrain', screens: 'Screens', heal: 'Healing', sleep: 'Sleep', taunt: 'Taunt', guard: 'Team protection',
 };
-const WEATHER: Record<string, string> = { drizzle: 'Regen', drought: 'Sonne', sandstream: 'Sandsturm', snowwarning: 'Schnee', orichalcumpulse: 'Sonne', sandspit: 'Sandsturm', megasol: 'Sonne' };
-const TERRAIN: Record<string, string> = { grassysurge: 'Grasfeld', psychicsurge: 'Psychofeld', electricsurge: 'Elektrofeld', mistysurge: 'Nebelfeld', hadronengine: 'Elektrofeld' };
+const WEATHER: Record<string, string> = { drizzle: 'Rain', drought: 'Sun', sandstream: 'Sandstorm', snowwarning: 'Snow', orichalcumpulse: 'Sun', sandspit: 'Sandstorm', megasol: 'Sun' };
+const TERRAIN: Record<string, string> = { grassysurge: 'Grassy Terrain', psychicsurge: 'Psychic Terrain', electricsurge: 'Electric Terrain', mistysurge: 'Misty Terrain', hadronengine: 'Electric Terrain' };
 const BY_MOVE: Record<string, Role> = {
   tailwind: 'tailwind', trickroom: 'trickroom', fakeout: 'fakeout', followme: 'redirect', ragepowder: 'redirect', icywind: 'speeddrop', electroweb: 'speeddrop', bulldoze: 'speeddrop', scaryface: 'speeddrop', thunderwave: 'speeddrop', nuzzle: 'speeddrop',
   uturn: 'pivot', voltswitch: 'pivot', flipturn: 'pivot', partingshot: 'pivot', teleport: 'pivot', chillyreception: 'pivot', reflect: 'screens', lightscreen: 'screens', auroraveil: 'screens',
@@ -47,7 +47,7 @@ export function archetype(f: FormatData, team: Team): string {
     const ab = toID(s.ability), mega = megaOf(f, s), mab = mega ? toID(f.dex.species.get(mega).abilities[0]) : '';
     const w = WEATHER[ab] ?? WEATHER[mab], t = TERRAIN[ab] ?? TERRAIN[mab];
     if (w && !tags.includes(w)) tags.push(w);
-    if (t && t !== 'Grasfeld' && !tags.includes(t)) tags.push(t);
+    if (t && t !== 'Grassy Terrain' && !tags.includes(t)) tags.push(t);
     const ids = s.moves.map(toID);
     if (ids.includes('trickroom')) tr++;
     if (ids.includes('tailwind')) tw++;
@@ -57,8 +57,8 @@ export function archetype(f: FormatData, team: Team): string {
   }
   const ids = new Set(team.map((s) => toID(s.species)));
   if ([...ids].some((x) => x === 'dondozo') && [...ids].some((x) => x.startsWith('tatsugiri'))) tags.unshift('Dondozo');
-  if (perish) tags.push('Abgesang');
-  if (tr && slow >= 3) tags.push('Bizarroraum'); else if (tw) tags.push('Rückenwind');
-  if (!tags.length) tags.push(setup >= 3 ? 'Aufbau' : tr ? 'Bizarroraum' : 'Balance');
+  if (perish) tags.push('Perish Song');
+  if (tr && slow >= 3) tags.push('Trick Room'); else if (tw) tags.push('Tailwind');
+  if (!tags.length) tags.push(setup >= 3 ? 'Setup' : tr ? 'Trick Room' : 'Balance');
   return tags.slice(0, 2).join(' + ');
 }

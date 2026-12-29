@@ -1,6 +1,7 @@
 // Ways to change a team. Each returns a proposal or null; whether it is any
 // good is decided by battles only, and every proposal is checked against the
 // locks and the format before it is used.
+import { tx } from '../core/i18n.ts';
 import { megaOf, pointsUsed, statOf, type FormatData } from '../core/formats.ts';
 import { check, match, pinned } from '../core/locks.ts';
 import { toID } from '../core/ps.ts';
@@ -26,9 +27,9 @@ export interface World {
 }
 
 export const OPS: Record<string, string> = {
-  move: 'Attacke tauschen', item: 'Item tauschen', nature: 'Wesen ändern', points: 'Punkte verschieben', speed: 'Initiative anpassen', set: 'Ganzes Set übernehmen', ability: 'Fähigkeit wechseln',
-  swap1: 'Ein Pokémon ersetzen', swap2: 'Zwei Pokémon ersetzen', swap3: 'Drei Pokémon ersetzen', core: 'Kern übernehmen', cross: 'Teams kreuzen', wild: 'Außenseiter testen', megaswap: 'Mega-Plan wechseln',
-  'fix-bulk': 'Knappes K.o. überleben', 'fix-speed': 'Schneller werden', 'fix-resist': 'Schutz-Item geben', 'fix-counter': 'Konter einbauen', 'fix-hit': 'Passende Attacke geben', 'fix-passenger': 'Schwächstes Mitglied ersetzen',
+  move: 'Swap a move', item: 'Swap an item', nature: 'Change the nature', points: 'Shift stat points', speed: 'Adjust the speed', set: 'Adopt a full set', ability: 'Change the ability',
+  swap1: 'Replace one Pokémon', swap2: 'Replace two Pokémon', swap3: 'Replace three Pokémon', core: 'Adopt a core', cross: 'Cross two teams', wild: 'Try an outsider', megaswap: 'Switch the Mega plan',
+  'fix-bulk': 'Survive a close KO', 'fix-speed': 'Get faster', 'fix-resist': 'Add a resist item', 'fix-counter': 'Add a counter', 'fix-hit': 'Add a fitting move', 'fix-passenger': 'Replace the weakest member',
 };
 
 /** The lock that applies to each slot of a candidate. */
@@ -267,7 +268,7 @@ async function fix(w: World, team: Team, op: string): Promise<{ team: Team; why:
     if (!best || best.cost > f.profile.totalPoints || (best.hp <= s.points.hp && best.d <= s.points[stat])) return null;
     s.points[stat] = best.d;
     if (!shiftTo(f, s, 'hp', best.hp, [stat])) return null;
-    return { team: out, why: `${x.own} soll ${x.move} von ${x.foe} überstehen` };
+    return { team: out, why: tx`${x.own} should survive ${x.move} from ${x.foe}` };
   }
   if (op === 'fix-resist') {
     const x = rng.weighted(kos.filter((q) => !locks[at(q.own)]?.item), (q) => q.weight * (0.3 + (q.oneHit ?? 0)));
@@ -276,7 +277,7 @@ async function fix(w: World, team: Team, op: string): Promise<{ team: Team; why:
     const opts = [RESIST[mv.type], 'Focus Sash', ...(mv.category === 'Special' && !out[k].moves.some((m) => f.dex.moves.get(m).category === 'Status') ? ['Assault Vest'] : [])].filter((i) => i && f.itemSet.has(toID(i)) && freeItem(out, k, i) && i !== out[k].item);
     if (!opts.length) return null;
     out[k].item = rng.pick(opts);
-    return { team: out, why: `${x.own} bekommt ${out[k].item} gegen ${x.move} von ${x.foe}` };
+    return { team: out, why: tx`${x.own} gets ${out[k].item} against ${x.move} from ${x.foe}` };
   }
   if (op === 'fix-speed') {
     const x = rng.weighted(w.weak.filter((q) => q.kind === 'speed' && at(q.own) >= 0 && !locks[at(q.own)]?.points && q.foeSet), (q) => q.weight);
@@ -286,10 +287,10 @@ async function fix(w: World, team: Team, op: string): Promise<{ team: Team; why:
     if (p === null) {
       if (locks[k]?.item || !freeItem(out, k, 'Choice Scarf') || !f.itemSet.has('choicescarf') || s.moves.some((m) => f.dex.moves.get(m).category === 'Status')) return null;
       s.item = 'Choice Scarf';
-      return { team: out, why: `${x.own} überholt ${x.foe} mit Choice Scarf` };
+      return { team: out, why: tx`${x.own} outspeeds ${x.foe} with Choice Scarf` };
     }
     if (p <= s.points.spe || !shiftTo(f, s, 'spe', p, [])) return null;
-    return { team: out, why: `${x.own} wird schneller als ${x.foe}` };
+    return { team: out, why: tx`${x.own} becomes faster than ${x.foe}` };
   }
   if (op === 'fix-hit') {
     const x = rng.weighted(kos, (q) => q.weight);
@@ -301,13 +302,13 @@ async function fix(w: World, team: Team, op: string): Promise<{ team: Team; why:
     const m = rng.weighted(opts, (q) => moveValue(f, s.species, q.name) ** 2);
     if (!m) return null;
     s.moves[rng.pick(open)] = m.name;
-    return { team: out, why: `${s.species} bekommt ${m.name} gegen ${x.foe}` };
+    return { team: out, why: tx`${s.species} gets ${m.name} against ${x.foe}` };
   }
   const slots = free(locks);
   if (!slots.length) return null;
   const passenger = w.weak.filter((q) => q.kind === 'passenger').sort((a, b) => b.weight - a.weight).map((q) => at(q.own)).filter((k) => slots.includes(k));
   const k = passenger.length && rng.chance(0.65) ? passenger[0] : rng.pick(slots);
-  if (op === 'fix-passenger') { const t = replace(w, out, [k], 0.15); return t && { team: t, why: `${out[k].species} trägt am wenigsten zum Sieg bei und wird ersetzt` }; }
+  if (op === 'fix-passenger') { const t = replace(w, out, [k], 0.15); return t && { team: t, why: tx`${out[k].species} contributes least to wins and is replaced` }; }
   if (op === 'fix-counter') {
     const x = rng.weighted(w.weak.filter((q) => q.foe), (q) => q.weight);
     if (!x) return null;
@@ -320,7 +321,7 @@ async function fix(w: World, team: Team, op: string): Promise<{ team: Team; why:
     if (!s) return null;
     const was = out[k].species;
     out[k] = s;
-    return { team: out, why: `${s.species} ersetzt ${was}: gutes Duell gegen ${x.foe}` };
+    return { team: out, why: tx`${s.species} replaces ${was}: good matchup against ${x.foe}` };
   }
   return null;
 }
@@ -352,7 +353,7 @@ export async function propose(w: World, parent: Team, op: string): Promise<Propo
       const nums = new Set(rest.map((s) => w.f.dex.species.get(s.species).num)), items = new Set(rest.map((s) => s.item));
       const add: Team = [];
       for (const s of rng.shuffle([...from])) { const num = w.f.dex.species.get(s.species).num; if (add.length < n && !nums.has(num) && !items.has(s.item)) { add.push({ ...s, moves: [...s.moves], points: { ...s.points } }); nums.add(num); items.add(s.item); } }
-      if (add.length === n) { team = cloneTeam(parent); gone.forEach((g, i) => { team![g] = add[i]; }); why = `${add.map((s) => s.species).join(' + ')} gemeinsam übernommen`; }
+      if (add.length === n) { team = cloneTeam(parent); gone.forEach((g, i) => { team![g] = add[i]; }); why = tx`${add.map((s) => s.species).join(' + ')} adopted together`; }
     }
   } else team = tweak(w, parent, op);
   if (!team || check(w.original, team, w.c, w.format).length) return null;
@@ -373,8 +374,8 @@ export function describe(a: Team, b: Team): string {
     if (o.nature !== s.nature) d.push(`${o.nature} → ${s.nature}`);
     const mo = o.moves.filter((m) => !s.moves.includes(m)), mn = s.moves.filter((m) => !o.moves.includes(m));
     if (mn.length) d.push(`${mo.join(', ')} → ${mn.join(', ')}`);
-    if (STATS.some((k) => o.points[k] !== s.points[k])) d.push(STATS.filter((k) => o.points[k] !== s.points[k]).map((k) => `${{ hp: 'KP', atk: 'Angr', def: 'Vert', spa: 'SpA', spd: 'SpV', spe: 'Init' }[k]} ${o.points[k]}→${s.points[k]}`).join(', '));
+    if (STATS.some((k) => o.points[k] !== s.points[k])) d.push(STATS.filter((k) => o.points[k] !== s.points[k]).map((k) => `${{ hp: tx`HP`, atk: tx`Atk`, def: tx`Def`, spa: 'SpA', spd: tx`SpD`, spe: tx`Spe` }[k]} ${o.points[k]}→${s.points[k]}`).join(', '));
     if (d.length) out.push(`${s.species}: ${d.join('; ')}`);
   }
-  return out.join(' · ') || 'Unverändert';
+  return out.join(' · ') || tx`Unchanged`;
 }

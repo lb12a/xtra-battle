@@ -1,7 +1,9 @@
 import path from 'node:path';
 import fs from 'node:fs';
 
-export const ROOT = path.resolve(import.meta.dirname, '../..');
+/** The packaged app sets XTRA_ROOT to its resources folder. */
+export const ROOT = process.env.XTRA_ROOT ?? path.resolve(import.meta.dirname, '../..');
+export const VERSION = '1.0.0';
 export const DATA = process.env.XTRA_DATA ?? path.join(ROOT, 'data');
 export const VENDOR = path.join(ROOT, 'vendor');
 export const SHOWDOWN = path.join(VENDOR, 'pokemon-showdown');

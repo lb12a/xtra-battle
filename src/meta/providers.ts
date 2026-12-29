@@ -1,5 +1,6 @@
 // Permitted public sources. A provider either returns checked rows or throws;
 // nothing it returns can replace good data with an empty result.
+import { tx } from '../core/i18n.ts';
 import { loadFormat, pointsUsed, type FormatData } from '../core/formats.ts';
 import { toID } from '../core/ps.ts';
 import { importTeam, speciesKey, teamHash } from '../core/team.ts';
@@ -7,21 +8,22 @@ import { STATS, type PSet, type Spread, type Team } from '../core/types.ts';
 import { hash32 } from '../core/rng.ts';
 import { unzip, zip, type Store } from '../core/db.ts';
 
-const UA = { 'user-agent': 'Mozilla/5.0 (generic research client)', accept: '*/*' };
+const UA = { 'user-agent': 'open-source team analysis client', accept: '*/*' };
 export const RETRY = { wait: 1500 };
 async function get(url: string, ms = 30000): Promise<Response> {
   for (let k = 0; ; k++) {
     let r: Response | null = null;
     try { r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(ms) }); } catch (e) { if (k >= 2) throw e; }
     if (r?.ok) return r;
-    if (r && (r.status < 500 && r.status !== 429 || k >= 2)) throw Object.assign(new Error(`HTTP ${r.status} von ${new URL(url).host}`), { status: r.status });
+    if (r && (r.status < 500 && r.status !== 429 || k >= 2)) throw Object.assign(new Error(tx`HTTP ${r.status} from ${new URL(url).host}`), { status: r.status });
     await new Promise((x) => setTimeout(x, RETRY.wait * (k + 1)));
   }
 }
-async function mapLimit<T, R>(xs: T[], n: number, f: (x: T) => Promise<R>): Promise<R[]> {
+export type Tick = (p: number) => void;
+async function mapLimit<T, R>(xs: T[], n: number, f: (x: T) => Promise<R>, tick?: Tick): Promise<R[]> {
   const out: R[] = new Array(xs.length);
-  let k = 0;
-  await Promise.all(Array.from({ length: Math.min(n, xs.length) }, async () => { while (k < xs.length) { const i = k++; out[i] = await f(xs[i]); } }));
+  let k = 0, done = 0;
+  await Promise.all(Array.from({ length: Math.min(n, xs.length) }, async () => { while (k < xs.length) { const i = k++; out[i] = await f(xs[i]); tick?.(++done / xs.length); } }));
   return out;
 }
 
@@ -92,11 +94,11 @@ export function refillPoints(db: Store, f: FormatData, format: string, old: Prio
   return n;
 }
 
-export async function updateSmogon(db: Store, format: string): Promise<{ rows: number; note: string }> {
+export async function updateSmogon(db: Store, format: string, _tick?: Tick): Promise<{ rows: number; note: string }> {
   const f = loadFormat(format);
   const index = await (await get('https://www.smogon.com/stats/')).text();
   const months = [...new Set([...index.matchAll(/href="(\d{4}-\d{2})\/"/g)].map((m) => m[1]))].sort().reverse().slice(0, 5);
-  if (!months.length) throw new Error('Keine Monatsliste gefunden');
+  if (!months.length) throw new Error(tx`No monthly list found`);
   for (const id of [format, ...(FALLBACK[format] ?? [])]) {
     for (const m of months) {
       for (const cut of [1760, 1630, 1500, 0]) {
@@ -113,11 +115,11 @@ export async function updateSmogon(db: Store, format: string): Promise<{ rows: n
           refillPoints(db, f, format, old, prior);
         });
         priors.delete(format);
-        return { rows: n, note: id === format ? `${m}, ab Wertung ${cut}` : `Für diese Regulation gibt es noch keine Statistik. Verteilungen stammen aus Regulation ${prior.regulation}, ${m}.` };
+        return { rows: n, note: id === format ? tx`${m}, from rating ${cut}` : tx`No statistics for this regulation yet. Spreads come from Regulation ${prior.regulation}, ${m}.` };
       }
     }
   }
-  throw new Error('Keine passende Statistik gefunden');
+  throw new Error(tx`No matching statistics found`);
 }
 
 const priors = new Map<string, Prior | null>();
@@ -158,20 +160,20 @@ const insertTeam = (db: Store, ref: string, format: string, source: string, team
     ref, format, source, teamHash(team), speciesKey(team), JSON.stringify(team), x.event ?? '', x.date, x.placing ?? null, x.players ?? null, x.wins ?? null, x.losses ?? null, x.rating ?? null);
 };
 
-export async function updateLimitless(db: Store, format: string): Promise<{ rows: number; note: string }> {
+export async function updateLimitless(db: Store, format: string, tick?: Tick): Promise<{ rows: number; note: string }> {
   const f = loadFormat(format);
-  if (f.profile.gameType !== 'doubles' || !f.profile.regulation) throw new Error('Für dieses Format gibt es dort keine Turnierlisten');
+  if (f.profile.gameType !== 'doubles' || !f.profile.regulation) throw new Error(tx`This source has no tournament lists for this format`);
   const code = f.profile.regulation;
   const base = 'https://play.limitlesstcg.com/api/tournaments';
   const list: any[] = await (await get(`${base}?game=VGC&format=${encodeURIComponent(code)}&limit=200`)).json();
-  if (!Array.isArray(list) || !list.length) throw new Error(`Keine Turniere für Regulation ${code}`);
+  if (!Array.isArray(list) || !list.length) throw new Error(tx`No tournaments for Regulation ${code}`);
   const known = new Set(db.kv<string[]>(`limitless:${format}`, []));
   // A tournament is final three days after its date; until then it is re-read.
   const todo = list.filter((t) => !known.has(t.id));
   const prior = getPrior(db, format);
   const why = new Map<string, number>();
   let good = 0;
-  const res = await mapLimit(todo, 4, async (t) => ({ t, s: await (await get(`${base}/${t.id}/standings`)).json() as any[] }));
+  const res = await mapLimit(todo, 4, async (t) => ({ t, s: await (await get(`${base}/${t.id}/standings`)).json() as any[] }), tick);
   db.tx(() => {
     for (const { t, s } of res) {
       const date = Date.parse(t.date) || Date.now();
@@ -192,9 +194,9 @@ export async function updateLimitless(db: Store, format: string): Promise<{ rows
     db.setKv(`limitless:${format}`, [...known]);
   });
   const total = db.get('SELECT COUNT(*) n FROM meta_teams WHERE format=? AND source=?', format, 'limitless')!.n;
-  if (!total) throw new Error('Keine gültigen Teamlisten gefunden');
+  if (!total) throw new Error(tx`No valid team lists found`);
   const rejected = [...why.values()].reduce((a, b) => a + b, 0);
-  return { rows: total, note: `${list.length} Turniere, ${good} Teams neu gelesen, ${rejected} ungültige Listen verworfen` };
+  return { rows: total, note: tx`${list.length} tournaments, ${good} new teams read, ${rejected} invalid lists skipped` };
 }
 
 // ---- Showdown replays: rated games with open team sheets -------------------
@@ -213,7 +215,7 @@ function sides(log: string): { team: Record<string, string>; poke: Record<string
   return { team, poke, rating, winner };
 }
 
-export async function updateReplays(db: Store, format: string): Promise<{ rows: number; note: string }> {
+export async function updateReplays(db: Store, format: string, tick?: Tick): Promise<{ rows: number; note: string }> {
   const f = loadFormat(format);
   const base = 'https://replay.pokemonshowdown.com';
   const prior = getPrior(db, format);
@@ -233,7 +235,7 @@ export async function updateReplays(db: Store, format: string): Promise<{ rows: 
       }
     }
     const uniq = [...new Map(rows.map((r) => [r.id, r])).values()].filter((r) => !db.get('SELECT 1 FROM ladder WHERE ref=?', `${r.id}:p1`)).slice(0, only ? 500 : 220);
-    const logs = await mapLimit(uniq, 5, async (r) => { try { return { r, log: await (await get(`${base}/${r.id}.log`)).text() }; } catch { return null; } });
+    const logs = await mapLimit(uniq, 5, async (r) => { try { return { r, log: await (await get(`${base}/${r.id}.log`)).text() }; } catch { return null; } }, tick);
     db.tx(() => {
       for (const x of logs) {
         if (!x) continue;
@@ -254,7 +256,7 @@ export async function updateReplays(db: Store, format: string): Promise<{ rows: 
             // One row per team, not per game of it.
             const ref = `replay:${teamHash(team)}`;
             const old = db.get('SELECT wins, losses, rating FROM meta_teams WHERE ref=?', ref);
-            insertTeam(db, ref, format, 'replay', team, { event: 'Showdown-Rangliste (Best of 3)', date, wins: (old?.wins ?? 0) + (won === 1 ? 1 : 0), losses: (old?.losses ?? 0) + (won === 0 ? 1 : 0), rating: Math.max(old?.rating ?? 0, rating ?? 0) || null });
+            insertTeam(db, ref, format, 'replay', team, { event: tx`Showdown ladder (best of 3)`, date, wins: (old?.wins ?? 0) + (won === 1 ? 1 : 0), losses: (old?.losses ?? 0) + (won === 0 ? 1 : 0), rating: Math.max(old?.rating ?? 0, rating ?? 0) || null });
             sheets++;
           } catch { /* a sheet with unknown entries is not usable */ }
         }
@@ -262,17 +264,17 @@ export async function updateReplays(db: Store, format: string): Promise<{ rows: 
     });
   }
   const n = db.get('SELECT COUNT(*) n FROM ladder WHERE format=?', format)!.n;
-  if (!n) throw new Error('Keine Replays gefunden');
-  return { rows: n, note: `${fresh} Teamvorschauen neu, davon ${sheets} mit offenem Teambogen` };
+  if (!n) throw new Error(tx`No replays found`);
+  return { rows: n, note: tx`${fresh} new team previews, ${sheets} of them with open team sheets` };
 }
 
 export const PROVIDERS = [
-  { id: 'smogon', label: 'Smogon-Statistik', url: 'https://www.smogon.com/stats/', run: updateSmogon },
-  { id: 'limitless', label: 'Limitless-Turniere', url: 'https://play.limitlesstcg.com/', run: updateLimitless },
-  { id: 'replay', label: 'Showdown-Replays', url: 'https://replay.pokemonshowdown.com/', run: updateReplays },
+  { id: 'smogon', label: 'Smogon statistics', url: 'https://www.smogon.com/stats/', run: updateSmogon },
+  { id: 'limitless', label: 'Limitless tournaments', url: 'https://play.limitlesstcg.com/', run: updateLimitless },
+  { id: 'replay', label: 'Showdown replays', url: 'https://replay.pokemonshowdown.com/', run: updateReplays },
 ];
 
-export async function updateMeta(db: Store, format: string, only?: string): Promise<{ id: string; ok: boolean; note: string }[]> {
+export async function updateMeta(db: Store, format: string, only?: string, tick: (p: number, what: string) => void = () => {}): Promise<{ id: string; ok: boolean; note: string }[]> {
   const out: { id: string; ok: boolean; note: string }[] = [];
   // Smogon first: its spreads fill in the lists that follow.
   for (const p of PROVIDERS) {
@@ -280,7 +282,9 @@ export async function updateMeta(db: Store, format: string, only?: string): Prom
     const now = Date.now();
     db.run(`INSERT INTO sources(id, format, label, url, last_try) VALUES(?,?,?,?,?) ON CONFLICT(id, format) DO UPDATE SET last_try=excluded.last_try`, p.id, format, p.label, p.url, now);
     try {
-      const r = await p.run(db, format);
+      const at = PROVIDERS.indexOf(p), of = PROVIDERS.length;
+      tick(at / of, p.label);
+      const r = await p.run(db, format, (x) => tick((at + x) / of, p.label));
       db.run('UPDATE sources SET ok=1, last_ok=?, rows=?, note=? WHERE id=? AND format=?', now, r.rows, r.note, p.id, format);
       out.push({ id: p.id, ok: true, note: r.note });
     } catch (e) {

@@ -1,4 +1,5 @@
 // Reads a Showdown battle log into a summary: teams, leads, knock-outs, turns.
+import { tx } from '../core/i18n.ts';
 import { loadFormat } from '../core/formats.ts';
 import { toID } from '../core/ps.ts';
 import { importTeam } from '../core/team.ts';
@@ -9,7 +10,7 @@ export interface ReplaySummary { format: string; turns: number; winner: 0 | 1 | 
 
 export function parseReplay(log: string, fallback: string): ReplaySummary {
   const lines = log.split('\n');
-  if (!lines.some((l) => l.startsWith('|turn|'))) throw new Error('Das ist kein vollständiges Kampfprotokoll.');
+  if (!lines.some((l) => l.startsWith('|turn|'))) throw new Error(tx`This is not a complete battle log.`);
   const tier = lines.find((l) => l.startsWith('|tier|'))?.slice(6) ?? '';
   let format = fallback;
   try { const id = toID(tier.replace(/\(Bo3\)/i, '')); if (id) { loadFormat(id); format = id; } } catch { /* unknown tier: keep the chosen format */ }
@@ -35,14 +36,14 @@ export function parseReplay(log: string, fallback: string): ReplaySummary {
         nick[p[2].slice(0, 2) + p[2].slice(p[2].indexOf(':'))] = n;
         if (!s[i].brought.includes(n)) s[i].brought.push(n);
         if (turn === 0) s[i].leads.push(n);
-        know(i, n); note(`${n} kommt auf das Feld`);
+        know(i, n); note(tx`${n} enters the field`);
         break;
       }
-      case 'move': { const [i, n] = who(p[2]); last = { side: i, name: n, move: p[3] }; const k = know(i, n); if (!l.includes('[from]') && !k.moves!.includes(p[3]) && k.moves!.length < 4 && p[3] !== 'Struggle') k.moves!.push(p[3]); note(`${n} setzt ${p[3]} ein${p[4] && p[4] !== p[2] && p[4].includes(':') ? ` gegen ${who(p[4])[1]}` : ''}`); break; }
-      case '-mega': { const [i, n] = who(p[2]); if (p[4]) know(i, n).item = p[4]; note(`${n} entwickelt sich zum Mega`); break; }
+      case 'move': { const [i, n] = who(p[2]); last = { side: i, name: n, move: p[3] }; const k = know(i, n); if (!l.includes('[from]') && !k.moves!.includes(p[3]) && k.moves!.length < 4 && p[3] !== 'Struggle') k.moves!.push(p[3]); note(tx`${n} uses ${p[3]}${p[4] && p[4] !== p[2] && p[4].includes(':') ? tx` against ${who(p[4])[1]}` : ''}`); break; }
+      case '-mega': { const [i, n] = who(p[2]); if (p[4]) know(i, n).item = p[4]; note(tx`${n} Mega Evolves`); break; }
       case '-item': case '-enditem': { const [i, n] = who(p[2]); if (!/Trick|Switcheroo|Thief|Covet/.test(l)) know(i, n).item ??= p[3]; break; }
       case '-ability': { const [i, n] = who(p[2]); know(i, n).ability ??= p[3]; break; }
-      case 'faint': { const [i, n] = who(p[2]); const by = last && last.side !== i ? last : null; kos.push({ turn, side: i, victim: n, by: by?.name ?? null, move: by?.move ?? null }); s[i === 0 ? 1 : 0].kos++; note(`${n} ist besiegt`); break; }
+      case 'faint': { const [i, n] = who(p[2]); const by = last && last.side !== i ? last : null; kos.push({ turn, side: i, victim: n, by: by?.name ?? null, move: by?.move ?? null }); s[i === 0 ? 1 : 0].kos++; note(tx`${n} faints`); break; }
       case 'win': winner = s[0].name === p[2] ? 0 : s[1].name === p[2] ? 1 : null; break;
     }
   }

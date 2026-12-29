@@ -3,6 +3,8 @@
 // surrogate and bandits learn which ideas pay off; losses feed targeted
 // repairs; and only a team that wins on separate opponents becomes the new
 // best. It runs until it is told to stop.
+import { num, tr, tx } from '../core/i18n.ts';
+import { upgradeCheckpoint } from '../core/legacy.ts';
 import { unzip, zip, type Store } from '../core/db.ts';
 import { loadFormat, megaOf, statOf, type FormatData } from '../core/formats.ts';
 import { check, pinned } from '../core/locks.ts';
@@ -21,27 +23,31 @@ import { Bandit, features, Surrogate } from './surrogate.ts';
 
 export interface LabConfig { agent: AgentSpec; checkAgent: AgentSpec; finalAgent: AgentSpec; perGeneration: number; blocks: number; alpha: number; minGain: number; seed: number }
 /** Percentage points, German style. */
-const pp = (x: number): string => (100 * x).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const pp = (x: number): string => num(100 * x, 1);
 
 export const LAB_DEFAULTS: LabConfig = { agent: 'search-fast', checkAgent: 'search-check', finalAgent: 'search', perGeneration: 36, blocks: 20, alpha: 0.1, minGain: 0, seed: 1 };
 
 interface IslandDef { name: string; goal: string; ops: [string, number][]; elite: boolean; model: number }
 export const ISLANDS: IslandDef[] = [
-  { name: 'Feinschliff', goal: 'Kleine Änderungen am besten Team', elite: true, model: 0.8, ops: [['move', 1], ['item', 1], ['nature', 0.6], ['points', 1], ['speed', 1], ['set', 1], ['ability', 0.4]] },
-  { name: 'Struktur', goal: 'Ein oder zwei Pokémon ersetzen', elite: true, model: 1, ops: [['swap1', 1], ['swap2', 1], ['core', 0.8], ['megaswap', 0.8], ['set', 0.3]] },
-  { name: 'Kombinationen', goal: 'Kerne und Teams kreuzen', elite: false, model: 1, ops: [['cross', 1.2], ['core', 1.2], ['swap2', 0.7], ['set', 0.4], ['item', 0.3]] },
-  { name: 'Radikaler Umbau', goal: 'Drei Pokémon auf einmal, neue Pläne', elite: false, model: 0.7, ops: [['swap3', 1], ['megaswap', 1], ['core', 0.7], ['cross', 0.6], ['move', 0.3], ['points', 0.3]] },
-  { name: 'Außenseiter', goal: 'Selten gespielte Pokémon', elite: false, model: 0.5, ops: [['wild', 1.2], ['set', 0.5], ['move', 0.6], ['item', 0.6], ['points', 0.4]] },
-  { name: 'Verlust-Reparatur', goal: 'Antworten auf gemessene Niederlagen', elite: true, model: 0.8, ops: [['fix-bulk', 1], ['fix-speed', 1], ['fix-resist', 0.8], ['fix-counter', 1.2], ['fix-hit', 1], ['fix-passenger', 1]] },
+  { name: 'Fine-tuning', goal: 'Small changes to the best team', elite: true, model: 0.8, ops: [['move', 1], ['item', 1], ['nature', 0.6], ['points', 1], ['speed', 1], ['set', 1], ['ability', 0.4]] },
+  { name: 'Structure', goal: 'Replace one or two Pokémon', elite: true, model: 1, ops: [['swap1', 1], ['swap2', 1], ['core', 0.8], ['megaswap', 0.8], ['set', 0.3]] },
+  { name: 'Combinations', goal: 'Cross cores and teams', elite: false, model: 1, ops: [['cross', 1.2], ['core', 1.2], ['swap2', 0.7], ['set', 0.4], ['item', 0.3]] },
+  { name: 'Radical rebuild', goal: 'Three new Pokémon at once, new plans', elite: false, model: 0.7, ops: [['swap3', 1], ['megaswap', 1], ['core', 0.7], ['cross', 0.6], ['move', 0.3], ['points', 0.3]] },
+  { name: 'Outsiders', goal: 'Rarely played Pokémon', elite: false, model: 0.5, ops: [['wild', 1.2], ['set', 0.5], ['move', 0.6], ['item', 0.6], ['points', 0.4]] },
+  { name: 'Loss repair', goal: 'Answers to measured losses', elite: true, model: 0.8, ops: [['fix-bulk', 1], ['fix-speed', 1], ['fix-resist', 0.8], ['fix-counter', 1.2], ['fix-hit', 1], ['fix-passenger', 1]] },
 ];
+
+/** The steps of a round, in order. */
+export const PHASES = ['Designing variants', 'Quick test', 'Comparison', 'Deep dive', 'Full opponent list', 'Re-measuring the candidate', 'Decision on separate opponents', 'Final test on untouched opponents', 'Studying losses', 'Opponents evolve counters'];
 
 interface Entry { hash: string; team: Team; parent: string | null; island: number; op: string; why: string; gen: number; cells: Map<number, Cell>; block: number; score: Score; diff: number; se: number }
 interface Island { pop: Entry[]; tried: number; good: number; born: number }
 
 export interface LabSnapshot {
-  runId: number; state: string; phase: string; generation: number; games: number; variants: number; invalid: number; unfinished: number; gamesPerSecond: number; elapsed: number;
+  runId: number; state: string; phase: string; phases: string[]; trail: string[]; progress: number;
+  race: { id: string; island: number; text: string; diff: number; se: number; games: number; in: boolean }[]; generation: number; games: number; variants: number; invalid: number; unfinished: number; gamesPerSecond: number; elapsed: number;
   heat: number; stall: number; attempts: number; promotions: number; skill: number | null;
-  original: Reading; best: Reading; bestTeam: Team; bestHash: string; change: string; holdout: Holdout | null;
+  original: Reading; best: Reading; bestTeam: Team; originalTeam: Team; bestHash: string; change: string; holdout: Holdout | null;
   islands: { name: string; goal: string; tried: number; good: number; best: number | null; size: number; age: number }[];
   ops: { op: string; label: string; tries: number; wins: number }[];
   weaknesses: Weakness[]; groups: { name: string; rate: number; games: number; se: number }[];
@@ -105,7 +111,14 @@ export class Lab {
   private jobs = new Set<number>();
   private rate: [number, number][] = [];
   private saved = 0;
-  phase = 'Vorbereitung';
+  private step = 'Preparing';
+  /** Battles the current step has finished and planned so far. */
+  private done = 0; private planned = 0;
+  get phase(): string { return this.step; }
+  set phase(s: string) { this.step = s; this.done = this.planned = 0; if (s === PHASES[0]) this.trail = []; if (PHASES.includes(s)) this.trail.push(s); }
+  /** Steps this round has reached, and the variants racing in it. */
+  private trail: string[] = [];
+  private racers: { x: Entry; text: string }[] = []; private alive = new Set<string>();
   onEvent: (kind: string, text: string, data?: any) => void = () => {};
 
   constructor(db: Store, e: Engine, runId: number, format: string, original: Team, c: Constraints, cfg: LabConfig) {
@@ -150,11 +163,11 @@ export class Lab {
 
   init(): void {
     const bad = check(this.original, this.original, this.c, this.format);
-    if (bad.length) throw new Error(`Das Ausgangsteam ist nicht erlaubt: ${bad[0]}`);
+    if (bad.length) throw new Error(tx`The original team is not legal: ${bad[0]}`);
     this.loadOpponents();
-    if (this.pool.filter((o) => o.split === 'train').length < 20) throw new Error('Zu wenige Gegnerteams. Aktualisiere zuerst die Metadaten.');
+    if (this.pool.filter((o) => o.split === 'train').length < 20) throw new Error(tx`Too few opponent teams. Update the metagame data first.`);
     this.makeWorld();
-    this.origin = this.entry(this.original, null, 0, 'start', 'Ausgangsteam');
+    this.origin = this.entry(this.original, null, 0, 'start', tx`Original team`);
     this.best = this.origin;
     this.seen.add(this.origin.hash);
     this.record(this.origin, 'best');
@@ -162,7 +175,7 @@ export class Lab {
 
   save(): void {
     const j = {
-      v: 1, rng: this.rng.s, epoch: this.epoch, blockOf: [...this.blockOf], groups: this.groups, sur: this.sur.save(), bandits: this.bandits.map((b) => b.save()), ib: this.islandBandit.save(),
+      v: 2, rng: this.rng.s, epoch: this.epoch, blockOf: [...this.blockOf], groups: this.groups, sur: this.sur.save(), bandits: this.bandits.map((b) => b.save()), ib: this.islandBandit.save(),
       islands: this.islands.map((i) => ({ ...i, pop: i.pop.map(entryOut) })), origin: entryOut(this.origin), best: entryOut(this.best), previous: this.previous && entryOut(this.previous), archive: [...this.archive].map(([k, e]) => [k, entryOut(e)]), tested: [...this.tested],
       heat: this.heat, stall: this.stall, attempts: this.attempts, checks: this.checks, promotions: this.promotions, gen: this.gen, games: this.games, variants: this.variants, invalid: this.invalid, unfinished: this.unfinished,
       elapsed: this.elapsedNow(), holdout: this.holdout, visits: [...this.world.visits], weak: this.world.weak, weakGen: this.weakGen, weakHash: this.weakHash, weakRound: this.weakRound, advGen: this.advGen,
@@ -172,10 +185,10 @@ export class Lab {
   }
 
   restore(blob: Uint8Array): void {
-    const j = unzip(blob);
+    const j = upgradeCheckpoint(unzip(blob));
     this.epoch = j.epoch; this.blockOf = new Map(j.blockOf); this.groups = j.groups;
     this.loadOpponents();
-    try { this.sur = Surrogate.restore(j.sur); } catch { this.sur = new Surrogate(this.groups.length + 2); this.onEvent('warn', 'Das gelernte Teammodell passt nicht zu dieser Programmversion und wird neu aufgebaut.'); }
+    try { this.sur = Surrogate.restore(j.sur); } catch { this.sur = new Surrogate(this.groups.length + 2); this.onEvent('warn', tx`The learned team model doesn't match this version and is being rebuilt.`); }
     this.bandits.forEach((b, i) => b.restore(j.bandits[i])); this.islandBandit.restore(j.ib);
     this.islands = j.islands.map((i: any) => ({ ...i, pop: i.pop.map(entryIn) }));
     this.origin = entryIn(j.origin); this.best = j.best.hash === j.origin.hash ? this.origin : entryIn(j.best);
@@ -198,6 +211,7 @@ export class Lab {
     sets.forEach((s, i) => { const a = idx(s.e.team); for (const o of s.ops) { matchups.push({ a, b: idx(this.byId.get(o)!.team), n, seed: hash32(`${this.runId}:${salt}:${o}`) }); where.push([i, o]); } });
     const out: MatchupResult[][] = sets.map(() => []);
     if (!matchups.length) return out;
+    this.planned += matchups.length * n;
     for (let tries = 0; ; tries++) {
       if (this.stopFlag) throw new Stopped();
       const p = this.e.eval({ format: this.format, teams, matchups, agents: [agent, agent], detail, prio });
@@ -211,6 +225,7 @@ export class Lab {
           out[i].push(m);
           this.games += m.w + m.l + m.t; this.unfinished += m.unfinished + m.errors;
         });
+        this.done += matchups.length * n;
         this.rate.push([Date.now(), this.games]);
         while (this.rate.length > 2 && Date.now() - this.rate[0][0] > 30000) this.rate.shift();
         return out;
@@ -218,7 +233,7 @@ export class Lab {
         // A stopped engine process loses the batch, not the run. Nothing of it
         // has been counted, so it is simply played again.
         if (err instanceof Stopped || this.stopFlag || tries >= 4 || !/engine/.test((err as Error).message)) throw err;
-        this.onEvent('warn', 'Die Simulation wurde unterbrochen und wiederholt den letzten Block.');
+        this.onEvent('warn', tx`The simulation was interrupted and is repeating its last block.`);
         await new Promise((r2) => setTimeout(r2, 1500 * (tries + 1)));
       } finally { this.jobs.delete(p.id); }
     }
@@ -329,7 +344,7 @@ export class Lab {
 
   private async generation(): Promise<void> {
     this.gen++;
-    this.phase = 'Neue Varianten entwerfen';
+    this.phase = 'Designing variants';
     // Every island keeps a share; the rest goes where progress happens.
     const share = ISLANDS.map(() => 3);
     for (let k = share.length * 3; k < this.cfg.perGeneration; k++) share[ISLANDS.findIndex((d) => d.name === this.islandBandit.draw(this.rng, ISLANDS.map((x) => [x.name, 1])))]++;
@@ -339,16 +354,17 @@ export class Lab {
     if (!field.length) { this.stall++; return; }
     this.variants += field.length;
     const all = field;
+    this.racers = all.map((x) => ({ x, text: describe(this.best.team, x.team) })); this.alive = new Set(all.map((x) => x.hash));
     // Racing: many variants play little, few play a lot.
     const steps: [number, number][] = [[1, 0.5], [1, 0.5], [3, 0.45], [this.reach - 5, 1]];
     for (const [n, [blocks, keep]] of steps.entries()) {
-      this.phase = ['Schnelltest', 'Vergleich', 'Vertiefung', 'Lange Gegnerliste'][n];
+      this.phase = PHASES[1 + n];
       await this.race(field, blocks);
       const hope = (x: Entry) => x.diff + 0.35 * x.se;
       field = [...field].sort((a, b) => hope(b) - hope(a));
       const live = field.filter((x) => x.diff + 1.3 * x.se > 0);
       field = live.slice(0, Math.max(1, Math.ceil(field.length * keep)));
-      if (!live.length) break;
+      if (live.length) this.alive = new Set(field.map((x) => x.hash)); else { this.alive.clear(); break; }
     }
     const finalists = new Set(field.map((x) => x.hash));
     const ranked = [...all].sort((a, b) => a.score.games - b.score.games || a.diff - b.diff);
@@ -358,7 +374,7 @@ export class Lab {
       this.bandits[x.island].reward(x.op, r > 0.8 && x.diff > 0 ? 1 : r > 0.5 ? 0.35 : 0);
       if (r > 0.6) this.admit(x);
       if (x.score.games >= this.enough(600)) this.keep(x);
-      this.record(x, finalists.has(x.hash) ? 'voll' : 'aussortiert');
+      this.record(x, finalists.has(x.hash) ? 'full' : 'dropped');
     }));
     for (let i = 0; i < ISLANDS.length; i++) {
       const mine = all.filter((x) => x.island === i), hit = mine.filter((x) => finalists.has(x.hash) && x.diff > 0).length;
@@ -377,16 +393,16 @@ export class Lab {
     const key = `${t.x.hash}:${this.best.hash}`;
     // The best of many looks better than it is. Fresh games on the training
     // opponents sort out the lucky ones before a real attempt is spent.
-    this.phase = 'Kandidat nachmessen';
+    this.phase = 'Re-measuring the candidate';
     const known = this.pool.filter((o) => o.split === 'train').map((o) => o.id);
     const again = await this.fight([{ e: t.x, ops: known }, { e: this.best, ops: known }], 8, 3_000_000 + ++this.checks, this.cfg.agent);
     const fresh = again.map((ms) => new Map(ms.map((m) => [m.b, cellOf(m)])));
     [t.x, this.best].forEach((x, i) => { for (const [id, c] of fresh[i]) merge(x.cells, id, c); x.score = score(x.cells, this.weights); });
     const f = paired(fresh[0], fresh[1], this.weights), now = paired(t.x.cells, this.best.cells, this.weights);
     t.x.diff = now.diff; t.x.se = now.se;
-    this.record(t.x, 'nachgemessen');
+    this.record(t.x, 'remeasured');
     if (f.z < 0.3 || now.z < 0.9) { this.tested.add(key); this.stall++; return; }
-    this.phase = 'Entscheidung auf getrennten Gegnern';
+    this.phase = 'Decision on separate opponents';
     const need = promotionZ(this.attempts + 1, this.cfg.alpha);
     const ids = this.pool.filter((o) => o.split === 'select' && REAL.includes(o.category)).map((o) => o.id);
     const a = new Map<number, Cell>(), b = new Map<number, Cell>();
@@ -411,12 +427,12 @@ export class Lab {
       this.islandBandit.reward(ISLANDS[t.x.island].name, 1); this.bandits[t.x.island].reward(t.x.op, 1);
       this.heat = 1; this.stall = 0; this.attempts = 0;
       this.record(t.x, 'best');
-      this.onEvent('best', `Neues bestes Team: ${pp(d.diff)} Prozentpunkte besser auf ${ids.length} getrennten Gegnern (${sa.games.toLocaleString('de-DE')} Partien). ${data.change}`, { ...data, team: t.x.team, island: ISLANDS[t.x.island].name, op: OPS[t.x.op] ?? t.x.op });
+      this.onEvent('best', tx`New best team: ${pp(d.diff)} points better against ${ids.length} separate opponents (${num(sa.games)} battles). ${data.change}`, { ...data, team: t.x.team, island: ISLANDS[t.x.island].name, op: OPS[t.x.op] ?? t.x.op });
       await this.finalTest();
     } else {
       this.stall++;
-      this.record(t.x, 'geprüft');
-      this.onEvent('test', `Nicht übernommen: ${pp(d.diff)} Prozentpunkte Unterschied reichen nicht als Beleg (${sa.games.toLocaleString('de-DE')} Partien). ${data.change}`, data);
+      this.record(t.x, 'checked');
+      this.onEvent('test', tx`Not adopted: a difference of ${pp(d.diff)} points is not enough proof (${num(sa.games)} battles). ${data.change}`, data);
     }
   }
 
@@ -424,7 +440,7 @@ export class Lab {
    *  clear loss there undoes the promotion. */
   private async finalTest(): Promise<void> {
     const old = this.previous;
-    this.phase = 'Endtest auf unberührten Gegnern';
+    this.phase = 'Final test on untouched opponents';
     const ids = this.pool.filter((o) => o.split === 'holdout' && REAL.includes(o.category)).map((o) => o.id);
     if (ids.length < 10) return;
     const xs = [this.best, this.origin, ...(old && old !== this.origin ? [old] : [])];
@@ -443,7 +459,7 @@ export class Lab {
       const wrong = this.best;
       this.best = old; this.promotions--;
       this.holdout = result(k);
-      this.onEvent('rollback', `Zurückgenommen: Im Endtest war das neue Team ${pp(-back.diff)} Prozentpunkte schlechter als das vorige.`, { hash: wrong.hash });
+      this.onEvent('rollback', tx`Rolled back: in the final test the new team was ${pp(-back.diff)} points worse than the previous one.`, { hash: wrong.hash });
     }
   }
 
@@ -469,7 +485,7 @@ export class Lab {
 
   private async study(): Promise<void> {
     if (this.weakHash === this.best.hash && this.gen - this.weakGen < 12) return;
-    this.phase = 'Niederlagen auswerten';
+    this.phase = 'Studying losses';
     const ids = this.pool.filter((o) => o.split === 'train').map((o) => o.id);
     const [res] = await this.fight([{ e: this.best, ops: ids }], 8, 7_000_000 + ++this.weakRound, this.cfg.agent, true);
     this.weakHash = this.best.hash; this.weakGen = this.gen;
@@ -501,13 +517,13 @@ export class Lab {
       m.brought?.forEach(([b, w], i) => { brought[i][0] += q * (b / n); brought[i][1] += q * (w / n); brought[i][2] += q * ((m.dealt?.[i] ?? 0) / n); });
     }
     const out: Weakness[] = [];
-    for (const x of [...ko.values()].sort((a, b) => b.weight - a.weight).slice(0, 24)) out.push({ key: x.key, kind: 'ko', weight: x.weight, own: x.own, foe: x.foe, move: x.move, foeSet: x.foeSet, hpFrom: x.hp / x.n, oneHit: x.one / x.n, text: `${x.foe} besiegt ${x.own} mit ${x.move} (${x.n}-mal, ${Math.round((100 * x.one) / x.n)} % aus voller KP)` });
-    for (const x of [...sp.values()].sort((a, b) => b.weight - a.weight).slice(0, 10)) out.push({ key: x.key, kind: 'speed', weight: x.weight, own: x.own, foe: x.foe, foeSet: x.foeSet, rate: x.bad / x.all, text: `${x.foe} handelt in ${Math.round((100 * x.bad) / x.all)} % der gemeinsamen Züge vor ${x.own}` });
+    for (const x of [...ko.values()].sort((a, b) => b.weight - a.weight).slice(0, 24)) out.push({ key: x.key, kind: 'ko', weight: x.weight, own: x.own, foe: x.foe, move: x.move, foeSet: x.foeSet, hpFrom: x.hp / x.n, oneHit: x.one / x.n, text: tx`${x.foe} knocks out ${x.own} with ${x.move} (${x.n} times, ${Math.round((100 * x.one) / x.n)}% from full HP)` });
+    for (const x of [...sp.values()].sort((a, b) => b.weight - a.weight).slice(0, 10)) out.push({ key: x.key, kind: 'speed', weight: x.weight, own: x.own, foe: x.foe, foeSet: x.foeSet, rate: x.bad / x.all, text: tx`${x.foe} moves before ${x.own} in ${Math.round((100 * x.bad) / x.all)}% of shared turns` });
     const mean = [...arch.values()].reduce((s, a) => s + a.s, 0) / ([...arch.values()].reduce((s, a) => s + a.w, 0) || 1);
-    for (const [name, a] of [...arch].filter((x) => x[1].n >= 24 && x[1].s / x[1].w < mean).sort((x, y) => (y[1].w * mean - y[1].s) - (x[1].w * mean - x[1].s)).slice(0, 6)) out.push({ key: `art:${name}`, kind: 'archetype', weight: a.w * mean - a.s, archetype: name, rate: a.s / a.w, text: `Gegen ${name} nur ${Math.round((100 * a.s) / a.w)} % Siege (${a.n} Partien)` });
+    for (const [name, a] of [...arch].filter((x) => x[1].n >= 24 && x[1].s / x[1].w < mean).sort((x, y) => (y[1].w * mean - y[1].s) - (x[1].w * mean - x[1].s)).slice(0, 6)) out.push({ key: `art:${name}`, kind: 'archetype', weight: a.w * mean - a.s, archetype: name, rate: a.s / a.w, text: tx`Only ${Math.round((100 * a.s) / a.w)}% wins against ${tr(name)} (${a.n} battles)` });
     const use = brought.map((b, i) => ({ i, v: (b[1] / Math.max(1e-6, b[0]) - 0.5) * b[0] + 0.12 * b[2], share: b[0] })).sort((a, b) => a.v - b.v);
     const total = brought.reduce((s, b) => s + b[0], 0) / this.f.profile.pick || 1;
-    for (const u of use.slice(0, 2)) out.push({ key: `sitz:${team[u.i].species}`, kind: 'passenger', weight: 0.05 + Math.max(0, use[5]?.v - u.v || 0), own: team[u.i].species, rate: u.share / total, text: `${team[u.i].species} trägt am wenigsten bei (in ${Math.round((100 * u.share) / total)} % der Partien mitgenommen)` });
+    for (const u of use.slice(0, 2)) out.push({ key: `sitz:${team[u.i].species}`, kind: 'passenger', weight: 0.05 + Math.max(0, use[5]?.v - u.v || 0), own: team[u.i].species, rate: u.share / total, text: tx`${team[u.i].species} contributes least (brought in ${Math.round((100 * u.share) / total)}% of battles)` });
     this.world.weak = out;
     this.db.tx(() => {
       const now = Date.now();
@@ -518,7 +534,7 @@ export class Lab {
         let m = this.world.duels.get(a); if (!m) this.world.duels.set(a, (m = new Map())); m.set(b, (m.get(b) ?? 0) + c);
       }
     });
-    if (out[0]) this.onEvent('study', `Häufigste Ursache für Niederlagen: ${out[0].text}`, { top: out.slice(0, 5).map((x) => x.text) });
+    if (out[0]) this.onEvent('study', tx`Most common cause of losses: ${out[0].text}`, { top: out.slice(0, 5).map((x) => x.text) });
   }
 
   /** Breeds opponents that beat the current best and still hold up against
@@ -526,7 +542,7 @@ export class Lab {
   private async adversaries(): Promise<void> {
     if (this.gen - this.advGen < 18) return;
     this.advGen = this.gen;
-    this.phase = 'Gegner entwickeln Konter';
+    this.phase = 'Opponents evolve counters';
     const train = this.pool.filter((o) => o.split === 'train');
     const hard = train.filter((o) => this.best.cells.has(o.id)).sort((a, b) => rateOf(this.best.cells.get(a.id)!) - rateOf(this.best.cells.get(b.id)!)).slice(0, 14);
     if (hard.length < 4) return;
@@ -549,17 +565,17 @@ export class Lab {
         const c = res[i].reduce((s, m) => ({ w: s.w + m.w, l: s.l + m.l, t: s.t + m.t, u: 0 }), { w: 0, l: 0, t: 0, u: 0 });
         if (rateOf(c) < 0.46 || added >= 4) return;
         this.db.run("INSERT OR IGNORE INTO opponents(format,hash,team,category,split,weight,label,archetype,origin,run_id,created) VALUES(?,?,?,'adversarial','train',1,?,?,?,?,?)", this.format, x.k.hash, JSON.stringify(x.k.team), x.k.team.slice(0, 3).map((s) => s.species).join(', '), archetype(this.f, x.k.team),
-          `Gegen das beste Team gezüchtet: ${Math.round(100 * x.p)} % Siege gegen es, ${Math.round(100 * rateOf(c))} % gegen echte Teams`, this.runId, Date.now());
+          tx`Bred against the best team: wins ${Math.round(100 * x.p)}% against it, ${Math.round(100 * rateOf(c))}% against real teams`, this.runId, Date.now());
         added++;
       });
       const old = this.db.all("SELECT id FROM opponents WHERE run_id=? AND category='adversarial' AND active=1 ORDER BY id DESC LIMIT -1 OFFSET 24", this.runId);
       for (const o of old) this.db.run('UPDATE opponents SET active=0 WHERE id=?', o.id);
       // The strongest unlike teams of this run become opponents too.
       const elite = [...this.archive.values()].filter((x) => x.score.games >= this.enough(1600) && x.score.rate > 0.5 && x.team.filter((s) => this.best.team.some((o) => o.species === s.species)).length <= 3).sort((a, b) => this.lower(b) - this.lower(a)).slice(0, 2);
-      for (const x of elite) this.db.run("INSERT OR IGNORE INTO opponents(format,hash,team,category,split,weight,label,archetype,origin,run_id,created) VALUES(?,?,?,'ai','train',1,?,?,?,?,?)", this.format, x.hash, JSON.stringify(x.team), x.team.slice(0, 3).map((s) => s.species).join(', '), archetype(this.f, x.team), `Im Labor entwickelt: ${Math.round(100 * x.score.rate)} % Siege`, this.runId, Date.now());
+      for (const x of elite) this.db.run("INSERT OR IGNORE INTO opponents(format,hash,team,category,split,weight,label,archetype,origin,run_id,created) VALUES(?,?,?,'ai','train',1,?,?,?,?,?)", this.format, x.hash, JSON.stringify(x.team), x.team.slice(0, 3).map((s) => s.species).join(', '), archetype(this.f, x.team), tx`Developed in the lab: ${Math.round(100 * x.score.rate)}% wins`, this.runId, Date.now());
       if (added || elite.length) this.loadOpponents();
     });
-    if (added) { this.onEvent('adversary', `${added} neue Kontermannschaften gegen das beste Team aufgenommen.`, {}); await this.catchUp(); }
+    if (added) { this.onEvent('adversary', tx`${added} new counter teams against the best team joined the pool.`, {}); await this.catchUp(); }
   }
 
   private async raw(teams: string[], matchups: any[]): Promise<MatchupResult[]> {
@@ -590,11 +606,11 @@ export class Lab {
       for (const isl of this.islands) isl.pop = isl.pop.slice(0, 3);
       this.sur.forget(0.0015);
       for (const b of [...this.bandits, this.islandBandit]) for (const a of Object.values(b.arms)) { a.a = 1 + (a.a - 1) * 0.3; a.b = 2 + (a.b - 2) * 0.3; }
-      this.onEvent('unstick', 'Lange kein Fortschritt: Alle Inseln werden ausgedünnt, neue Zufallsreihen beginnen, alte Überzeugungen zählen weniger.', { stall: s, heat: this.heat });
+      this.onEvent('unstick', tx`No progress for a long time: all islands are thinned out, new random streams start, old beliefs count less.`, { stall: s, heat: this.heat });
     } else if (s % 16 === 0) {
       const from = this.islands.flatMap((x, i) => (i === worst ? [] : x.pop.slice(0, 2)));
       this.islands[worst].pop = this.rng.shuffle(from).slice(0, 5); this.islands[worst].born = this.gen;
-      this.onEvent('unstick', `Kein Fortschritt seit ${s} Runden: Die Insel „${ISLANDS[worst].name}“ startet neu mit Teams der anderen Inseln.`, { stall: s, heat: this.heat });
+      this.onEvent('unstick', tx`No progress for ${s} rounds: the island “${tr(ISLANDS[worst].name)}” restarts with teams from the other islands.`, { stall: s, heat: this.heat });
     } else {
       // Real teams that can host the locked Pokémon come in from outside.
       const got: Entry[] = [];
@@ -604,15 +620,15 @@ export class Lab {
         const rest = m.filter((x) => !locked.some((l) => l.item === x.item || this.f.dex.species.get(l.species).num === this.f.dex.species.get(x.species).num));
         const team = [...locked, ...this.rng.shuffle([...rest]).slice(0, this.original.length - locked.length)];
         const h = teamHash(team);
-        if (team.length === this.original.length && !this.seen.has(h) && !check(this.original, team, this.c, this.format).length) { this.seen.add(h); got.push(this.entry(team, null, worst, 'core', 'Echtes Team mit den gesperrten Pokémon')); }
+        if (team.length === this.original.length && !this.seen.has(h) && !check(this.original, team, this.c, this.format).length) { this.seen.add(h); got.push(this.entry(team, null, worst, 'core', tx`Real team with the locked Pokémon`)); }
       }
       if (got.length) {
         this.variants += got.length;
         await this.race(got, 2);
         this.islands[worst].pop = got; this.islands[worst].born = this.gen;
-        this.db.tx(() => got.forEach((x) => { this.sur.learn(features(this.f, x.team), this.outputs(x), x.score.games); this.record(x, 'aussortiert'); }));
+        this.db.tx(() => got.forEach((x) => { this.sur.learn(features(this.f, x.team), this.outputs(x), x.score.games); this.record(x, 'dropped'); }));
       }
-      this.onEvent('unstick', `Kein Fortschritt seit ${s} Runden: ${got.length} fremde Teamgerüste ziehen auf die Insel „${ISLANDS[worst].name}“, die Suche wird mutiger.`, { stall: s, heat: this.heat });
+      this.onEvent('unstick', tx`No progress for ${s} rounds: ${got.length} outside team cores move to the island “${tr(ISLANDS[worst].name)}” and the search gets bolder.`, { stall: s, heat: this.heat });
     }
   }
 
@@ -632,7 +648,7 @@ export class Lab {
   async run(maxGenerations = Infinity): Promise<void> {
     this.stopFlag = false; this.started = Date.now(); this.rate = [];
     try {
-      if (!this.best.score.games) { this.phase = 'Ausgangsteam messen'; await this.race([this.best], this.cfg.blocks); this.keep(this.best); this.point(); }
+      if (!this.best.score.games) { this.phase = 'Measuring the original team'; await this.race([this.best], this.cfg.blocks); this.keep(this.best); this.point(); }
       if (!this.holdout) await this.finalTest();
       for (let k = 0; k < maxGenerations && !this.stopFlag; k++) {
         await this.study();
@@ -645,7 +661,7 @@ export class Lab {
       }
     } catch (err) { if (!(err instanceof Stopped)) { this.elapsed = this.elapsedNow(); this.started = 0; this.save(); throw err; } }
     this.elapsed = this.elapsedNow(); this.started = 0;
-    this.phase = 'Angehalten';
+    this.phase = 'Stopped';
     this.save();
   }
 
@@ -662,26 +678,26 @@ export class Lab {
   cellsOfBest(): Map<number, Cell> { return this.best.cells; }
 
   summary() {
-    return { games: this.games, variants: this.variants, generation: this.gen, promotions: this.promotions, best: this.reading(this.best), original: this.reading(this.origin), holdout: this.holdout, bestTeam: this.best.team, elapsed: this.elapsedNow() };
+    return { games: this.games, variants: this.variants, generation: this.gen, promotions: this.promotions, best: this.reading(this.best), original: this.reading(this.origin), holdout: this.holdout, bestTeam: this.best.team, originalTeam: this.original, elapsed: this.elapsedNow() };
   }
 
   snapshot(state: string): LabSnapshot {
     const [a, b] = [this.rate[0], this.rate[this.rate.length - 1]];
-    const names: Record<string, string> = { meta: 'Stark gegen die Meta', robust: 'Am ausgeglichensten', offmeta: 'Bestes Außenseiter-Team', radical: 'Bester Umbau' };
+    const names: Record<string, string> = { meta: 'Strong against the meta', robust: 'Most balanced', offmeta: 'Best outsider team', radical: 'Best rebuild' };
     const groups = new Map<string, Cell>();
     for (const [id, c] of this.best.cells) { const o = this.byId.get(id); if (!o) continue; const g = groups.get(o.archetype) ?? { w: 0, l: 0, t: 0, u: 0 }; g.w += c.w; g.l += c.l; g.t += c.t; groups.set(o.archetype, g); }
     const ops = new Map<string, { tries: number; wins: number }>();
     for (const x of this.bandits) for (const [k, v] of Object.entries(x.arms)) { const o = ops.get(k) ?? { tries: 0, wins: 0 }; o.tries += v.tries; o.wins += v.wins; ops.set(k, o); }
     return {
-      runId: this.runId, state, phase: this.phase, generation: this.gen, games: this.games, variants: this.variants, invalid: this.invalid, unfinished: this.unfinished,
+      runId: this.runId, state, phase: this.phase, phases: PHASES, trail: [...this.trail], race: this.racers.map(({ x, text }) => ({ id: x.hash, island: x.island, text: text.slice(0, 140), diff: x.diff, se: x.se, games: x.score.games, in: this.alive.has(x.hash) })), progress: this.planned ? Math.min(1, this.done / this.planned) : 0, generation: this.gen, games: this.games, variants: this.variants, invalid: this.invalid, unfinished: this.unfinished,
       gamesPerSecond: this.started && a && b && b[0] > a[0] ? ((b[1] - a[1]) / (b[0] - a[0])) * 1000 : 0, elapsed: this.elapsedNow(),
       heat: this.heat, stall: this.stall, attempts: this.attempts, promotions: this.promotions, skill: this.sur.skill(),
-      original: this.reading(this.origin), best: this.reading(this.best), bestTeam: this.best.team, bestHash: this.best.hash, change: this.best === this.origin ? '' : describe(this.original, this.best.team), holdout: this.holdout,
+      original: this.reading(this.origin), best: this.reading(this.best), bestTeam: this.best.team, originalTeam: this.original, bestHash: this.best.hash, change: this.best === this.origin ? '' : describe(this.original, this.best.team), holdout: this.holdout,
       islands: this.islands.map((x, i) => ({ name: ISLANDS[i].name, goal: ISLANDS[i].goal, tried: x.tried, good: x.good, best: x.pop[0]?.score.rate ?? null, size: x.pop.length, age: this.gen - x.born })),
       ops: [...ops].map(([k, v]) => ({ op: k, label: OPS[k] ?? k, ...v })).sort((p, q) => q.wins / Math.max(5, q.tries) - p.wins / Math.max(5, p.tries)),
       weaknesses: this.world.weak.map(({ foeSet, ...x }) => x).slice(0, 24),
       groups: [...groups].map(([name, c]) => { const [lo, hi] = wilson(c.w + c.t / 2, played(c)); return { name, rate: rateOf(c), games: played(c), se: (hi - lo) / 3.92 }; }).filter((g) => g.games >= 8).sort((p, q) => p.rate - q.rate),
-      hall: [...this.archive].map(([k, x]) => ({ key: k, label: names[k] ?? k.replace('art:', 'Typ '), rate: x.score.rate, se: x.score.se, games: x.score.games, tail: tail(x.cells, this.weights, 0.2), hash: x.hash, team: x.team, why: describe(this.original, x.team) })).sort((p, q) => q.rate - q.se - (p.rate - p.se)).slice(0, 14),
+      hall: [...this.archive].map(([k, x]) => ({ key: k, label: names[k] ?? k.replace('art:', 'Type '), rate: x.score.rate, se: x.score.se, games: x.score.games, tail: tail(x.cells, this.weights, 0.2), hash: x.hash, team: x.team, why: describe(this.original, x.team) })).sort((p, q) => q.rate - q.se - (p.rate - p.se)).slice(0, 14),
     };
   }
 }

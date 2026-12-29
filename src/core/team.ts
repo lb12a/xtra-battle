@@ -1,4 +1,5 @@
 // Team text, JSON and the packed form the engines read.
+import { tx } from './i18n.ts';
 import crypto from 'node:crypto';
 import { loadFormat, emptySpread, toPS, type FormatData } from './formats.ts';
 import { Teams, toID } from './ps.ts';
@@ -35,15 +36,15 @@ export function importTeam(text: string, formatId: string): ImportResult {
   let raws: any[];
   if (t.startsWith('[') || t.startsWith('{')) {
     let j: any;
-    try { j = JSON.parse(t); } catch { throw new Error('Das JSON ist nicht lesbar.'); }
+    try { j = JSON.parse(t); } catch { throw new Error(tx`This JSON can't be read.`); }
     raws = Array.isArray(j) ? j : j.team ?? j.pokemon ?? [];
   } else if (t.includes('|') && !t.includes('\n- ') && !/^\s*-/m.test(t)) {
     raws = Teams.unpack(t) ?? [];
   } else {
     raws = Teams.import(t.replace(/^(\s*)(SPs|Stat Points|SP):/gim, '$1EVs:')) ?? [];
   }
-  if (!Array.isArray(raws) || !raws.length) throw new Error('Im Text wurde kein Team gefunden.');
-  if (raws.length > 24) throw new Error('Das sind zu viele Pokémon für ein Team.');
+  if (!Array.isArray(raws) || !raws.length) throw new Error(tx`No team found in this text.`);
+  if (raws.length > 24) throw new Error(tx`That is too many Pokémon for one team.`);
   const team = raws.map((r) => canonical(f, r));
   return { team, problems: f.validate(team) };
 }
@@ -80,8 +81,8 @@ export const cloneTeam = (t: Team): Team => t.map((s) => ({ ...s, moves: [...s.m
 /** Accepts only pokepast.es links; everything else is refused. */
 export async function fetchPokepaste(url: string): Promise<string> {
   const m = /^https?:\/\/pokepast\.es\/([0-9a-f]{8,32})\/?(?:raw|json)?$/i.exec(url.trim());
-  if (!m) throw new Error('Das ist kein pokepast.es-Link.');
+  if (!m) throw new Error(tx`That is not a pokepast.es link.`);
   const r = await fetch(`https://pokepast.es/${m[1]}/raw`, { signal: AbortSignal.timeout(15000), redirect: 'error' });
-  if (!r.ok) throw new Error(`Pokepaste antwortet mit Status ${r.status}.`);
+  if (!r.ok) throw new Error(tx`Pokepaste answered with status ${r.status}.`);
   return (await r.text()).slice(0, 20000);
 }

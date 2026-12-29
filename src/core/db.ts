@@ -1,4 +1,6 @@
 // SQLite with WAL. Migrations only ever add; each runs once in a transaction.
+import { tx } from './i18n.ts';
+import { RENAME_SQL } from './legacy.ts';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,7 +39,8 @@ CREATE TABLE models(id INTEGER PRIMARY KEY, format TEXT NOT NULL, name TEXT NOT 
 CREATE TABLE plans(key TEXT PRIMARY KEY, format TEXT NOT NULL, data TEXT NOT NULL, created INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE replays(id INTEGER PRIMARY KEY, format TEXT NOT NULL, name TEXT NOT NULL, log BLOB NOT NULL, summary TEXT NOT NULL, created INTEGER NOT NULL);
 CREATE TABLE checks(id INTEGER PRIMARY KEY, format TEXT NOT NULL, battles INTEGER NOT NULL, identical INTEGER NOT NULL, failed INTEGER NOT NULL, data TEXT NOT NULL, created INTEGER NOT NULL);
-`];
+`,
+RENAME_SQL];
 
 export class Store {
   readonly db: DatabaseSync;
@@ -49,7 +52,7 @@ export class Store {
     this.db = new DatabaseSync(file);
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=4000;');
     const v = (this.db.prepare('PRAGMA user_version').get() as any).user_version as number;
-    if (v > MIGRATIONS.length) throw new Error('Die Datenbank stammt aus einer neueren Version des Programms.');
+    if (v > MIGRATIONS.length) throw new Error(tx`This database comes from a newer version of the program.`);
     for (let k = v; k < MIGRATIONS.length; k++) {
       this.tx(() => { this.db.exec(MIGRATIONS[k]); this.db.exec(`PRAGMA user_version=${k + 1}`); });
     }

@@ -1,5 +1,6 @@
 // Format registry. Every rule comes from the pinned Showdown build, nothing is
 // assumed for a format that isn't loaded.
+import { tx } from './i18n.ts';
 import { Dex, TeamValidator, toID } from './ps.ts';
 import { STATS, type PSet, type Spread, type StatId, type Team } from './types.ts';
 
@@ -134,7 +135,7 @@ export function loadFormat(id: string): FormatData {
   const data: FormatData = {
     profile, dex, species, items, itemSet: new Set(items.map(toID)), megaStones, natures,
     validate(team) {
-      if (team.length !== profile.teamSize && rt.minTeamSize === profile.teamSize) return [`Das Team braucht genau ${profile.teamSize} Pokémon (hat ${team.length}).`];
+      if (team.length !== profile.teamSize && rt.minTeamSize === profile.teamSize) return [tx`The team needs exactly ${profile.teamSize} Pokémon (it has ${team.length}).`];
       return validator.validateTeam(team.map((s) => toPS(s, profile))) ?? [];
     },
   };

@@ -1,5 +1,6 @@
 // Every action the interface can take. Input is checked here; the modules
 // below trust their callers.
+import { getLang, setLang, tr, tx } from '../core/i18n.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Store, zip } from '../core/db.ts';
@@ -9,7 +10,7 @@ import { Dex, SHOWDOWN_COMMIT, toID } from '../core/ps.ts';
 import { exportTeam, fetchPokepaste, importTeam, pack, teamHash } from '../core/team.ts';
 import { createTeam, getTeam, listTeams, saveVersion, setConstraints, useVersion } from '../core/teams.ts';
 import { STATS, type PSet, type Team } from '../core/types.ts';
-import { DATA } from '../core/paths.ts';
+import { DATA, VERSION } from '../core/paths.ts';
 import { hash32 } from '../core/rng.ts';
 import type { Engine } from '../engine/client.ts';
 import { verifyEngine } from '../engine/verify.ts';
@@ -30,14 +31,14 @@ import type { Runs } from './runs.ts';
 export interface App { db: Store; e: Engine; gov: Governor; runs: Runs; send: (kind: string, data: any) => void; started: number }
 type P = Record<string, any>;
 
-const str = (x: unknown, what: string, max = 400): string => { if (typeof x !== 'string' || !x.trim()) throw new Error(`${what} fehlt.`); return x.slice(0, max); };
-const int = (x: unknown, what: string): number => { const n = Number(x); if (!Number.isInteger(n) || n < 0) throw new Error(`${what} ist ungültig.`); return n; };
+const str = (x: unknown, what: string, max = 400): string => { if (typeof x !== 'string' || !x.trim()) throw new Error(tx`${what} is missing.`); return x.slice(0, max); };
+const int = (x: unknown, what: string): number => { const n = Number(x); if (!Number.isInteger(n) || n < 0) throw new Error(tx`${what} is invalid.`); return n; };
 
 export function defaultFormat(db: Store): string { return db.kv('format', 'gen9championsvgc2026regmd'); }
 
 /** Team from the client: rebuilt through the importer, so names are canonical. */
 function teamIn(x: any, format: string): Team {
-  if (!Array.isArray(x)) throw new Error('Das Team fehlt.');
+  if (!Array.isArray(x)) throw new Error(tx`The team is missing.`);
   return importTeam(JSON.stringify(x), format).team;
 }
 
@@ -83,7 +84,7 @@ async function fastFormats(app: App): Promise<Set<string>> {
 /** Measures teams on one group of the pool. Same opponents and seeds for all. */
 async function measure(app: App, format: string, teams: Team[], split: 'select' | 'holdout' | 'train', n: number, agent = 'search-fast', prio = 15) {
   const pool = loadPool(app.db, format).filter((o) => o.split === split && REAL.includes(o.category));
-  if (pool.length < 5) throw new Error('Für dieses Format fehlen Gegnerteams. Aktualisiere die Metadaten.');
+  if (pool.length < 5) throw new Error(tx`This format has no opponent teams. Update the metagame data.`);
   const w = weigh(pool), packs = [...teams.map(pack), ...pool.map((o) => pack(o.team))];
   const r = await app.e.eval({ format, teams: packs, agents: [agent, agent], prio, matchups: teams.flatMap((_, i) => pool.map((o, j) => ({ a: i, b: teams.length + j, n, seed: hash32(`m:${split}:${o.id}`) }))) });
   const cells = teams.map(() => new Map<number, Cell>());
@@ -98,7 +99,8 @@ const groupsOf = (pool: { id: number; archetype: string }[], w: Map<number, numb
 };
 
 export const API: Record<string, (app: App, p: P) => any> = {
-  'app.info': async (app) => ({ format: defaultFormat(app.db), profile: profileOf(defaultFormat(app.db)), formats: listFormats().map((f) => ({ id: f.id, name: f.name })), theme: app.db.kv('theme', 'dark'), started: app.started, showdown: SHOWDOWN_COMMIT, model: await ensureModel(app, defaultFormat(app.db)), presets: PRESETS, ops: OPS, categories: CATEGORY_LABEL, data: DATA, engineRestarts: app.e.restarts }),
+  'app.info': async (app) => ({ format: defaultFormat(app.db), profile: profileOf(defaultFormat(app.db)), formats: listFormats().map((f) => ({ id: f.id, name: f.name })), version: VERSION, theme: app.db.kv('theme', 'dark'), lang: getLang(), started: app.started, showdown: SHOWDOWN_COMMIT, model: await ensureModel(app, defaultFormat(app.db)), presets: PRESETS, ops: OPS, categories: CATEGORY_LABEL, data: DATA, engineRestarts: app.e.restarts }),
+  'app.lang': (app, p) => { const l = p.lang === 'de' ? 'de' : 'en'; app.db.setKv('lang', l); setLang(l); return {}; },
   'app.theme': (app, p) => { app.db.setKv('theme', p.theme === 'light' ? 'light' : 'dark'); return {}; },
   'dex': (app, p) => dexOf(p.format ?? defaultFormat(app.db)),
 
@@ -107,12 +109,12 @@ export const API: Record<string, (app: App, p: P) => any> = {
   'teams.get': (app, p) => { const t = getTeam(app.db, int(p.id, 'Team')); return { ...t, archetype: archetype(loadFormat(t.format), t.team), text: exportTeam(t.team, t.format), history: app.db.all('SELECT id, parent, hash, team, label, source, run_id, stats, created FROM versions WHERE team_id=? ORDER BY id DESC', t.id).map((v) => ({ ...v, team: JSON.parse(v.team), stats: v.stats ? JSON.parse(v.stats) : null, change: describe(t.team, JSON.parse(v.team)), blocked: violations(t.team, JSON.parse(v.team), t.constraints)[0] ?? null })), changes: app.db.all('SELECT ts, text FROM changes WHERE team_id=? ORDER BY id DESC LIMIT 60', t.id) }; },
   'teams.parse': async (app, p) => { const text = str(p.text, 'Text', 30000), src = /^https?:\/\/\S+$/.test(text.trim()) ? await fetchPokepaste(text) : text; const f = p.format ?? defaultFormat(app.db), r = importTeam(src, f); return { ...r, archetype: archetype(loadFormat(f), r.team), text: exportTeam(r.team, f) }; },
   'teams.check': (app, p) => { const f = p.format ?? defaultFormat(app.db), team = teamIn(p.team, f); return { team, problems: loadFormat(f).validate(team), text: exportTeam(team, f) }; },
-  'teams.create': (app, p) => { const f = p.format ?? defaultFormat(app.db); return { id: createTeam(app.db, str(p.name ?? 'Neues Team', 'Name', 80), f, teamIn(p.team, f), 'import', p.constraints) }; },
+  'teams.create': (app, p) => { const f = p.format ?? defaultFormat(app.db); return { id: createTeam(app.db, str(p.name ?? tx`New team`, 'Name', 80), f, teamIn(p.team, f), 'import', p.constraints) }; },
   'teams.save': (app, p) => { const t = getTeam(app.db, int(p.id, 'Team')); return { version: saveVersion(app.db, t.id, teamIn(p.team, t.format), String(p.label ?? '').slice(0, 80)) }; },
   'teams.use': (app, p) => { useVersion(app.db, int(p.id, 'Team'), int(p.version, 'Version')); return {}; },
   'teams.locks': (app, p) => setConstraints(app.db, int(p.id, 'Team'), p.constraints ?? {}),
   'teams.rename': (app, p) => { app.db.run('UPDATE teams SET name=?, notes=?, updated=? WHERE id=?', str(p.name, 'Name', 80), String(p.notes ?? '').slice(0, 4000), Date.now(), int(p.id, 'Team')); return {}; },
-  'teams.duplicate': (app, p) => { const t = getTeam(app.db, int(p.id, 'Team')); return { id: createTeam(app.db, `${t.name} (Kopie)`, t.format, t.team, 'copy', t.constraints) }; },
+  'teams.duplicate': (app, p) => { const t = getTeam(app.db, int(p.id, 'Team')); return { id: createTeam(app.db, tx`${t.name} (copy)`, t.format, t.team, 'copy', t.constraints) }; },
   // Archived, not deleted: it can be brought back from the settings.
   'teams.archive': (app, p) => { app.db.run('UPDATE teams SET archived=? WHERE id=?', p.undo ? 0 : 1, int(p.id, 'Team')); return {}; },
   'teams.archived': (app) => app.db.all('SELECT id, name, format, updated FROM teams WHERE archived=1 ORDER BY updated DESC'),
@@ -135,34 +137,34 @@ export const API: Record<string, (app: App, p: P) => any> = {
   },
 
   // ---- laboratory
-  'run.start': async (app, p) => { const t = getTeam(app.db, int(p.team, 'Team')); if (!(await fastFormats(app)).has(t.format)) throw new Error('Für dieses Format gibt es noch keinen geprüften schnellen Simulator. Optimieren ist dort nicht möglich.'); await ensureModel(app, t.format); return { id: app.runs.start(t.id) }; },
+  'run.start': async (app, p) => { const t = getTeam(app.db, int(p.team, 'Team')); if (!(await fastFormats(app)).has(t.format)) throw new Error(tx`This format has no verified fast simulator yet, so teams can't be optimized there.`); await ensureModel(app, t.format); return { id: app.runs.start(t.id) }; },
   'run.pause': async (app) => { await app.runs.pause(); return {}; },
-  'run.resume': async (app, p) => { const r = app.db.get('SELECT format FROM runs WHERE id=?', int(p.id, 'Lauf')); if (!r) throw new Error('Lauf nicht gefunden.'); await ensureModel(app, r.format); await app.runs.resume(int(p.id, 'Lauf')); return {}; },
-  'run.finish': async (app, p) => { await app.runs.finish(int(p.id, 'Lauf')); return {}; },
+  'run.resume': async (app, p) => { const r = app.db.get('SELECT format FROM runs WHERE id=?', int(p.id, tx`Run`)); if (!r) throw new Error(tx`Run not found.`); await ensureModel(app, r.format); await app.runs.resume(int(p.id, tx`Run`)); return {}; },
+  'run.finish': async (app, p) => { await app.runs.finish(int(p.id, tx`Run`)); return {}; },
   'run.save': (app) => { app.runs.lab?.save(); return { at: Date.now() }; },
-  'run.open': (app, p) => { app.runs.open(int(p.id, 'Lauf')); return {}; },
+  'run.open': (app, p) => { app.runs.open(int(p.id, tx`Run`)); return {}; },
   'run.current': (app) => ({ state: app.runs.state, error: app.runs.error, lab: app.runs.snapshot() }),
   'run.list': (app) => app.db.all('SELECT r.id, r.team_id, r.format, r.state, r.created, r.updated, r.summary, t.name FROM runs r LEFT JOIN teams t ON t.id=r.team_id ORDER BY r.id DESC LIMIT 100').map((r) => ({ ...r, summary: JSON.parse(r.summary) })),
-  'run.events': (app, p) => app.db.all('SELECT id, ts, kind, text FROM run_events WHERE run_id=? ORDER BY id DESC LIMIT 200', int(p.id, 'Lauf')),
-  'run.history': (app, p) => { const h = app.db.all('SELECT ts, games, best, incumbent, heat, variants FROM history WHERE run_id=? ORDER BY ts', int(p.id, 'Lauf')); const k = Math.ceil(h.length / 300); return h.filter((_, i) => i % k === 0 || i === h.length - 1); },
-  'run.candidates': (app, p) => { const o = JSON.parse(app.db.get('SELECT config FROM runs WHERE id=?', int(p.id, 'Lauf'))?.config ?? 'null')?.original; return app.db.all(`SELECT * FROM candidates WHERE run_id=? AND games>=? ORDER BY ${p.sort === 'new' ? 'created' : 'score - 1.0*se'} DESC LIMIT 80`, int(p.id, 'Lauf'), p.sort === 'new' ? 0 : 500).map((c) => ({ ...c, team: JSON.parse(c.team), change: o ? describe(o, JSON.parse(c.team)) : '' })); },
-  'run.failures': (app, p) => app.db.all('SELECT kind, count, data FROM failures WHERE run_id=? ORDER BY count DESC LIMIT 40', int(p.id, 'Lauf')).map((x) => ({ ...x, data: JSON.parse(x.data) })),
+  'run.events': (app, p) => app.db.all('SELECT id, ts, kind, text FROM run_events WHERE run_id=? ORDER BY id DESC LIMIT 200', int(p.id, tx`Run`)),
+  'run.history': (app, p) => { const h = app.db.all('SELECT ts, games, best, incumbent, heat, variants FROM history WHERE run_id=? ORDER BY ts', int(p.id, tx`Run`)); const k = Math.ceil(h.length / 300); return h.filter((_, i) => i % k === 0 || i === h.length - 1); },
+  'run.candidates': (app, p) => { const o = JSON.parse(app.db.get('SELECT config FROM runs WHERE id=?', int(p.id, tx`Run`))?.config ?? 'null')?.original; return app.db.all(`SELECT * FROM candidates WHERE run_id=? AND games>=? ORDER BY ${p.sort === 'new' ? 'created' : 'score - 1.0*se'} DESC LIMIT 80`, int(p.id, tx`Run`), p.sort === 'new' ? 0 : 500).map((c) => ({ ...c, team: JSON.parse(c.team), change: o ? describe(o, JSON.parse(c.team)) : '' })); },
+  'run.failures': (app, p) => app.db.all('SELECT kind, count, data FROM failures WHERE run_id=? ORDER BY count DESC LIMIT 40', int(p.id, tx`Run`)).map((x) => ({ ...x, data: JSON.parse(x.data) })),
   /** Keeps any variant of a run as a version of its team. */
-  'run.adopt': (app, p) => { const c = app.db.get('SELECT c.team, r.team_id FROM candidates c JOIN runs r ON r.id=c.run_id WHERE c.run_id=? AND c.hash=?', int(p.id, 'Lauf'), str(p.hash, 'Variante')); if (!c) throw new Error('Variante nicht gefunden.'); return { version: saveVersion(app.db, c.team_id, JSON.parse(c.team), `Aus Lauf ${p.id}`, 'lab'), team: c.team_id }; },
+  'run.adopt': (app, p) => { const c = app.db.get('SELECT c.team, r.team_id FROM candidates c JOIN runs r ON r.id=c.run_id WHERE c.run_id=? AND c.hash=?', int(p.id, tx`Run`), str(p.hash, tx`Variant`)); if (!c) throw new Error(tx`Variant not found.`); return { version: saveVersion(app.db, c.team_id, JSON.parse(c.team), tx`From run ${p.id}`, 'lab'), team: c.team_id }; },
 
   // ---- metagame
   'meta.report': (app, p) => metaReport(app.db, p.format ?? defaultFormat(app.db)),
   'meta.timeline': (app, p) => timeline(app.db, p.format ?? defaultFormat(app.db), str(p.species, 'Pokémon')),
-  'meta.sources': (app, p) => { const f = p.format ?? defaultFormat(app.db), rows = app.db.all('SELECT * FROM sources WHERE format=?', f); return { auto: app.db.kv('autoUpdate', true), prior: app.db.get('SELECT source_format, month FROM usage_prior WHERE format=?', f) ?? null, list: PROVIDERS.map((q) => rows.find((r) => r.id === q.id) ?? { id: q.id, label: q.label, url: q.url, ok: 0, last_ok: null, last_try: null, rows: 0, note: 'Noch nicht abgerufen' }) }; },
+  'meta.sources': (app, p) => { const f = p.format ?? defaultFormat(app.db), rows = app.db.all('SELECT * FROM sources WHERE format=?', f); return { auto: app.db.kv('autoUpdate', true), prior: app.db.get('SELECT source_format, month FROM usage_prior WHERE format=?', f) ?? null, list: PROVIDERS.map((q) => rows.find((r) => r.id === q.id) ?? { id: q.id, label: q.label, url: q.url, ok: 0, last_ok: null, last_try: null, rows: 0, note: tx`Not fetched yet` }) }; },
   'meta.auto': (app, p) => { app.db.setKv('autoUpdate', !!p.on); return {}; },
-  'meta.update': (app, p) => job(app, 'meta', async () => { const f = p.format ?? defaultFormat(app.db), r = await updateMeta(app.db, f, p.only); let pool = null; try { pool = rebuildPool(app.db, f); } catch (e) { pool = { note: (e as Error).message }; } return { sources: r, pool }; }),
+  'meta.update': (app, p) => job(app, 'meta', async (tick) => { const f = p.format ?? defaultFormat(app.db), r = await updateMeta(app.db, f, p.only, (x, what) => tick(x, tr(what))); let pool = null; try { pool = rebuildPool(app.db, f); } catch (e) { pool = { note: (e as Error).message }; } return { sources: r, pool }; }),
   'meta.teams': (app, p) => { const q = toID(p.q ?? ''), a = p.archetype; return metaTeams(app.db, p.format ?? defaultFormat(app.db)).filter((t) => (!q || t.species.includes(q) || toID(t.event).includes(q)) && (!a || t.archetype === a)).sort((x, y) => (p.sort === 'date' ? y.date - x.date : y.quality - x.quality)).slice(0, 120); },
   'pool.list': (app, p) => {
     const f = p.format ?? defaultFormat(app.db), list = loadPool(app.db, f, app.runs.lab?.runId ?? null), train = list.filter((o) => o.split === 'train'), w = weigh(train), snap = app.runs.lab;
     const cells = snap && snap.format === f ? snap.cellsOfBest() : null;
     return { counts: app.db.all('SELECT category, split, COUNT(*) n FROM opponents WHERE format=? AND active=1 GROUP BY 1,2', f), list: list.map((o) => { const c = cells?.get(o.id); return { id: o.id, category: o.category, split: o.split, label: o.label, archetype: o.archetype, origin: o.origin, weight: w.get(o.id) ?? 0, species: o.team.map((s) => s.species), result: c ? { w: c.w, l: c.l, t: c.t } : null }; }).sort((a, b) => b.weight - a.weight) };
   },
-  'pool.team': (app, p) => { const r = app.db.get('SELECT * FROM opponents WHERE id=?', int(p.id, 'Gegner')); if (!r) throw new Error('Gegner nicht gefunden.'); return { ...r, team: JSON.parse(r.team), text: exportTeam(JSON.parse(r.team), r.format) }; },
+  'pool.team': (app, p) => { const r = app.db.get('SELECT * FROM opponents WHERE id=?', int(p.id, tx`Opponent`)); if (!r) throw new Error(tx`Opponent not found.`); return { ...r, team: JSON.parse(r.team), text: exportTeam(JSON.parse(r.team), r.format) }; },
   'pool.rebuild': (app, p) => rebuildPool(app.db, p.format ?? defaultFormat(app.db)),
   'counter': (app, p) => {
     const f = p.format ?? defaultFormat(app.db), id = toID(str(p.species, 'Pokémon')), out = new Map<string, [number, number]>();
@@ -172,18 +174,18 @@ export const API: Record<string, (app: App, p: P) => any> = {
   },
 
   // ---- matchups
-  'scout': (app, p) => { const f = p.format ?? defaultFormat(app.db), text = str(p.text, 'Text', 20000); let sets: Partial<PSet>[]; if (/^\s*-|Ability:|@|\|/m.test(text)) sets = importTeam(text, f).team.map((s) => ({ ...s, ability: s.ability || undefined, item: s.item || undefined })); else { const d = loadFormat(f).dex; sets = text.split(/[\n,;/]+/).map((x) => x.trim()).filter(Boolean).map((n) => { const s = d.species.get(n); if (!s.exists) throw new Error(`„${n}“ kenne ich nicht.`); return { species: s.isMega ? s.baseSpecies : s.name, ...(s.isMega ? { item: s.requiredItem } : {}) }; }); } const r = scout(app.db, f, sets.slice(0, 6)); return { ...r, archetype: archetype(loadFormat(f), r.team), problems: loadFormat(f).validate(r.team), roles: r.team.map((s) => [...setRoles(loadFormat(f), s)].map((x) => ROLE_LABEL[x])), text: exportTeam(r.team, f) }; },
+  'scout': (app, p) => { const f = p.format ?? defaultFormat(app.db), text = str(p.text, 'Text', 20000); let sets: Partial<PSet>[]; if (/^\s*-|Ability:|@|\|/m.test(text)) sets = importTeam(text, f).team.map((s) => ({ ...s, ability: s.ability || undefined, item: s.item || undefined })); else { const d = loadFormat(f).dex; sets = text.split(/[\n,;/]+/).map((x) => x.trim()).filter(Boolean).map((n) => { const s = d.species.get(n); if (!s.exists) throw new Error(tx`“${n}” is unknown.`); return { species: s.isMega ? s.baseSpecies : s.name, ...(s.isMega ? { item: s.requiredItem } : {}) }; }); } const r = scout(app.db, f, sets.slice(0, 6)); return { ...r, archetype: archetype(loadFormat(f), r.team), problems: loadFormat(f).validate(r.team), roles: r.team.map((s) => [...setRoles(loadFormat(f), s)].map((x) => ROLE_LABEL[x])), text: exportTeam(r.team, f) }; },
   'plan.make': async (app, p) => {
     const f = p.format ?? defaultFormat(app.db), mine = teamIn(p.mine, f), foe = teamIn(p.foe, f);
-    for (const [t, n] of [[mine, 'Dein Team'], [foe, 'Das gegnerische Team']] as [Team, string][]) { const bad = loadFormat(f).validate(t); if (bad.length) throw new Error(`${n}: ${bad[0]}`); }
+    for (const [t, n] of [[mine, tx`Your team`], [foe, tx`The opposing team`]] as [Team, string][]) { const bad = loadFormat(f).validate(t); if (bad.length) throw new Error(`${n}: ${bad[0]}`); }
     const key = `${teamHash(mine)}:${teamHash(foe)}`;
     return job(app, `plan`, async (tick) => { await ensureModel(app, f); const r = await gameplan(app.e, f, mine, foe, { thorough: !!p.thorough, tick }); app.db.run('INSERT INTO plans VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data, created=excluded.created', key, f, JSON.stringify({ ...r, name: String(p.name ?? '').slice(0, 80) }), Date.now()); return { key, ...r }; });
   },
   'plan.list': (app) => app.db.all('SELECT key, format, data, created FROM plans ORDER BY created DESC LIMIT 60').map((r) => { const d = JSON.parse(r.data); return { key: r.key, format: r.format, created: r.created, name: d.name, foe: d.foe.map((s: PSet) => s.species), mine: d.mine.map((s: PSet) => s.species), overall: d.overall, foeType: d.foeType }; }),
-  'plan.get': (app, p) => { const r = app.db.get('SELECT * FROM plans WHERE key=?', str(p.key, 'Plan')); if (!r) throw new Error('Plan nicht gefunden.'); return { key: r.key, ...JSON.parse(r.data) }; },
+  'plan.get': (app, p) => { const r = app.db.get('SELECT * FROM plans WHERE key=?', str(p.key, 'Plan')); if (!r) throw new Error(tx`Plan not found.`); return { key: r.key, ...JSON.parse(r.data) }; },
   'portfolio': (app, p) => job(app, 'portfolio', async () => {
     const f = p.format ?? defaultFormat(app.db), ts = listTeams(app.db).filter((t) => t.format === f && !t.problems.length && (!p.ids?.length || p.ids.includes(t.id))).slice(0, 8);
-    if (!ts.length) throw new Error('Es gibt noch kein spielbares Team in diesem Format.');
+    if (!ts.length) throw new Error(tx`There is no playable team in this format yet.`);
     await ensureModel(app, f);
     // The final-test opponents only measure. The choice is made on others.
     const r = await measure(app, f, ts.map((t) => t.team), 'holdout', 8), d = ts.length > 1 ? await measure(app, f, ts.map((t) => t.team), 'select', 8) : r;
@@ -195,30 +197,30 @@ export const API: Record<string, (app: App, p: P) => any> = {
   }),
 
   // ---- tools
-  'calc': async (app, p) => { const f = p.format ?? defaultFormat(app.db); return app.e.send({ op: 'calc', format: f, attacker: pack(teamIn([p.attacker], f)), defender: pack(teamIn([p.defender], f)), move: str(p.move, 'Attacke'), samples: 1500, opts: p.opts ?? {} }); },
+  'calc': async (app, p) => { const f = p.format ?? defaultFormat(app.db); return app.e.send({ op: 'calc', format: f, attacker: pack(teamIn([p.attacker], f)), defender: pack(teamIn([p.defender], f)), move: str(p.move, tx`Move`), samples: 1500, opts: p.opts ?? {} }); },
   'stats': (app, p) => { const f = loadFormat(p.format ?? defaultFormat(app.db)), s = p.set as PSet, m = megaOf(f, s); return { own: STATS.map((k) => statOf(f, s, k)), mega: m ? { name: m, stats: STATS.map((k) => statOf(f, s, k, m)) } : null }; },
   'lab.speed': (app, p) => { const f = p.format ?? defaultFormat(app.db); return speedTable(f, teamIn([p.set], f)[0], metaTeams(app.db, f)); },
-  'lab.survive': (app, p) => { const f = p.format ?? defaultFormat(app.db); return survival(app.e, f, teamIn([p.attacker], f)[0], teamIn([p.defender], f)[0], str(p.move, 'Attacke'), p.opts ?? {}, Math.min(1, Math.max(0.5, Number(p.goal) || 0.99))); },
+  'lab.survive': (app, p) => { const f = p.format ?? defaultFormat(app.db); return survival(app.e, f, teamIn([p.attacker], f)[0], teamIn([p.defender], f)[0], str(p.move, tx`Move`), p.opts ?? {}, Math.min(1, Math.max(0.5, Number(p.goal) || 0.99))); },
   /** Plays one game of the laboratory again and tries other moves at the
    *  turns that cost the most. */
   'replay.lab': (app, p) => job(app, 'replay', async () => {
     const f = p.format ?? defaultFormat(app.db), a = pack(teamIn(p.mine, f)), b = pack(teamIn(p.foe, f));
     await ensureModel(app, f);
     const seed = int(p.seed ?? 1, 'Seed');
-    let game = int(p.game ?? 0, 'Partie');
+    let game = int(p.game ?? 0, tx`Battle`);
     if (p.find === 'loss') { const r = await app.e.eval({ format: f, teams: [a, b], matchups: [{ a: 0, b: 1, n: 24, seed }], agents: ['search', 'search'], detail: true, prio: 20 }); const l = r.matchups[0].lostSeeds ?? []; if (!l.length) return { none: true, record: r.matchups[0] }; game = l[0]; }
     return { game, seed, ...(await app.e.send({ op: 'analyze', format: f, a, b, agent: 'search', seed, game, critical: 3, playouts: 60 })) };
   }),
   'replay.read': async (app, p) => {
     let log = str(p.text, 'Replay', 2_000_000);
     const m = /^https:\/\/replay\.pokemonshowdown\.com\/([a-z0-9-]+)(?:\?\S*)?$/.exec(log.trim());
-    if (m) { const r = await fetch(`https://replay.pokemonshowdown.com/${m[1]}.log`, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(`Das Replay ließ sich nicht laden (Status ${r.status}).`); log = await r.text(); }
+    if (m) { const r = await fetch(`https://replay.pokemonshowdown.com/${m[1]}.log`, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(tx`The replay could not be loaded (status ${r.status}).`); log = await r.text(); }
     const s = parseReplay(log, p.format ?? defaultFormat(app.db));
-    const id = app.db.run('INSERT INTO replays(format,name,log,summary,created) VALUES(?,?,?,?,?)', s.format, `${s.sides[0].name || 'Spieler 1'} gegen ${s.sides[1].name || 'Spieler 2'}`, zip(log), JSON.stringify(s), Date.now());
+    const id = app.db.run('INSERT INTO replays(format,name,log,summary,created) VALUES(?,?,?,?,?)', s.format, tx`${s.sides[0].name || tx`Player 1`} vs. ${s.sides[1].name || tx`Player 2`}`, zip(log), JSON.stringify(s), Date.now());
     return { id, ...s };
   },
   'replay.list': (app) => app.db.all('SELECT id, format, name, created FROM replays ORDER BY id DESC LIMIT 100'),
-  'replay.get': (app, p) => { const r = app.db.get('SELECT * FROM replays WHERE id=?', int(p.id, 'Replay')); if (!r) throw new Error('Replay nicht gefunden.'); return { id: r.id, ...JSON.parse(r.summary) }; },
+  'replay.get': (app, p) => { const r = app.db.get('SELECT * FROM replays WHERE id=?', int(p.id, 'Replay')); if (!r) throw new Error(tx`Replay not found.`); return { id: r.id, ...JSON.parse(r.summary) }; },
 
   // ---- formats, engine, settings
   'formats.list': async (app) => { const fast = await fastFormats(app); return { current: defaultFormat(app.db), commit: SHOWDOWN_COMMIT, news: app.db.kv('formatNews', null), list: listFormats().map((f) => ({ ...f, fast: fast.has(f.id), teams: app.db.get("SELECT COUNT(*) n FROM meta_teams WHERE format=? AND source<>'ladder'", f.id)!.n, completed: app.db.get("SELECT COUNT(*) n FROM meta_teams WHERE format=? AND source='ladder'", f.id)!.n, check: app.db.get('SELECT battles, identical, failed, created FROM checks WHERE format=? ORDER BY id DESC LIMIT 1', f.id) ?? null, model: app.db.get("SELECT name, games FROM models WHERE format=? AND status='current'", f.id) ?? null })) }; },
@@ -226,34 +228,34 @@ export const API: Record<string, (app: App, p: P) => any> = {
   /** Compares the pinned rules with Showdown's current format list. */
   'formats.news': async (app) => {
     const r = await fetch('https://raw.githubusercontent.com/smogon/pokemon-showdown/master/config/formats.ts', { signal: AbortSignal.timeout(20000) });
-    if (!r.ok) throw new Error(`Die Formatliste ist nicht erreichbar (Status ${r.status}).`);
+    if (!r.ok) throw new Error(tx`The format list can't be reached (status ${r.status}).`);
     const names = [...(await r.text()).matchAll(/name:\s*"(\[Gen 9[^"]*(?:VGC|BSS|Battle Stadium)[^"]*)"/g)].map((m) => m[1]).filter((n) => !/Draft|Custom/i.test(n));
-    if (!names.length) throw new Error('Die Formatliste hat ein unbekanntes Format.');
+    if (!names.length) throw new Error(tx`The format list has an unknown layout.`);
     const news = { at: Date.now(), found: names.length, fresh: names.filter((n) => !Dex.formats.get(n).exists), gone: listFormats().map((f) => f.name).filter((n) => /VGC|BSS/.test(n) && !names.includes(n)) };
     app.db.setKv('formatNews', news);
     return news;
   },
   'formats.verify': (app, p) => job(app, 'verify', async (tick) => {
-    const f = str(p.format, 'Format'), n = Math.min(3000, int(p.battles ?? 300, 'Anzahl'));
+    const f = str(p.format, 'Format'), n = Math.min(3000, int(p.battles ?? 300, tx`Count`));
     const teams = loadPool(app.db, f).map((o) => pack(o.team));
-    if (teams.length < 4) throw new Error('Für den Vergleich fehlen echte Teams. Aktualisiere zuerst die Metadaten.');
-    const r = await verifyEngine(app.e, f, teams, n, ['random', 'greedy', 'heuristic', 'search-fast'], Date.now() % 1e8, (d) => tick(d / n, `${d} von ${n} Partien`));
+    if (teams.length < 4) throw new Error(tx`The comparison needs real teams. Update the metagame data first.`);
+    const r = await verifyEngine(app.e, f, teams, n, ['random', 'greedy', 'heuristic', 'search-fast'], Date.now() % 1e8, (d) => tick(d / n, tx`${d} of ${n} battles`));
     app.db.run('INSERT INTO checks(format,battles,identical,failed,data,created) VALUES(?,?,?,?,?,?)', f, r.battles, r.identical, r.failed.length, JSON.stringify({ diverged: r.diverged.slice(0, 20), failed: r.failed.slice(0, 20), turns: r.turns, ms: r.ms }), Date.now());
     return { battles: r.battles, identical: r.identical, turns: r.turns, ms: r.ms, failed: r.failed.length, diverged: r.diverged.slice(0, 5) };
   }),
   'model.list': (app, p) => app.db.all('SELECT id, name, status, games, metrics, created FROM models WHERE format=? ORDER BY id DESC LIMIT 40', p.format ?? defaultFormat(app.db)).map((m) => ({ ...m, metrics: JSON.parse(m.metrics) })),
   'model.train': (app, p) => job(app, 'train', async (tick) => {
-    if (app.runs.state === 'running') throw new Error('Pausiere zuerst die Optimierung. Beides zugleich würde sich gegenseitig ausbremsen.');
-    const f = defaultFormat(app.db), t = new Trainer(app.db, app.e, f), n = Math.min(40, Math.max(1, int(p.steps ?? 3, 'Schritte'))), out = [];
+    if (app.runs.state === 'running') throw new Error(tx`Pause the optimization first. Both at once would slow each other down.`);
+    const f = defaultFormat(app.db), t = new Trainer(app.db, app.e, f), n = Math.min(40, Math.max(1, int(p.steps ?? 3, tx`Steps`))), out = [];
     await ensureModel(app, f);
     app.gov.active = true;
-    try { for (let k = 0; k < n; k++) { tick(k / n, `Schritt ${k + 1} von ${n}: Selbstspiel und Liga`); const r = await t.step(8000, (Date.now() % 1e9) + k * 7_919_000); out.push(r); if (r.promoted) loaded = { format: f, name: r.name }; } } finally { app.gov.active = false; }
+    try { for (let k = 0; k < n; k++) { tick(k / n, tx`Step ${k + 1} of ${n}: self-play and league`); const r = await t.step(8000, (Date.now() % 1e9) + k * 7_919_000); out.push(r); if (r.promoted) loaded = { format: f, name: r.name }; } } finally { app.gov.active = false; }
     return out;
   }),
   'model.league': (app) => job(app, 'league', async (tick) => {
     const f = defaultFormat(app.db), teams = loadPool(app.db, f).filter((o) => o.split === 'train').map((o) => pack(o.team)), out = [];
     await ensureModel(app, f); await app.e.send({ op: 'model', name: 'hand' });
-    const rows: [string, any, any, number][] = [['Greedy gegen Zufall', 'greedy', 'random', 4000], ['Heuristik gegen Greedy', 'heuristic', 'greedy', 4000], ['Schnelle Suche gegen Heuristik', 'search-fast', 'heuristic', 2000], ['Suche gegen schnelle Suche', 'search', 'search-fast', 2000], ['Tiefe Suche gegen Suche', 'search-deep', 'search', 600], ['Gelernte Bewertung gegen Handregeln', { kind: 'search-fast', model: 'current' }, { kind: 'search-fast', model: 'hand' }, 3000]];
+    const rows: [string, any, any, number][] = [[tx`Greedy vs. random`, 'greedy', 'random', 4000], [tx`Heuristic vs. greedy`, 'heuristic', 'greedy', 4000], [tx`Fast search vs. heuristic`, 'search-fast', 'heuristic', 2000], [tx`Search vs. fast search`, 'search', 'search-fast', 2000], [tx`Deep search vs. search`, 'search-deep', 'search', 600], [tx`Learned evaluation vs. hand-written rules`, { kind: 'search-fast', model: 'current' }, { kind: 'search-fast', model: 'hand' }, 3000]];
     for (const [i, [name, a, b, n]] of rows.entries()) { tick(i / rows.length, name); out.push({ name, ...(await league(app.e, f, teams, a, b, n, Date.now() % 1e8, 10)) }); }
     app.db.setKv(`league:${f}`, { at: Date.now(), rows: out });
     return { at: Date.now(), rows: out };
@@ -264,5 +266,5 @@ export const API: Record<string, (app: App, p: P) => any> = {
   'data.backup': (app) => ({ file: app.db.backup() }),
   'data.info': (app) => ({ dir: DATA, size: fs.statSync(app.db.file).size, backups: fs.readdirSync(path.join(path.dirname(app.db.file), 'backups')).filter((x) => x.endsWith('.sqlite')).sort().reverse(), counts: { teams: app.db.get('SELECT COUNT(*) n FROM teams')!.n, metaTeams: app.db.get('SELECT COUNT(*) n FROM meta_teams')!.n, candidates: app.db.get('SELECT COUNT(*) n FROM candidates')!.n, plans: app.db.get('SELECT COUNT(*) n FROM plans')!.n } }),
   'data.export': (app) => ({ json: JSON.stringify({ app: 'xtrabattle', v: 1, at: Date.now(), teams: listTeams(app.db).map((t) => ({ name: t.name, format: t.format, notes: t.notes, team: t.team, constraints: t.constraints, versions: app.db.all('SELECT label, source, team, stats, created FROM versions WHERE team_id=? ORDER BY id', t.id).map((v) => ({ ...v, team: JSON.parse(v.team) })) })) }) }),
-  'data.import': (app, p) => { const j = JSON.parse(str(p.json, 'Datei', 40_000_000)); const list = j.app === 'xtrabattle' ? j.teams ?? [j] : null; if (!Array.isArray(list)) throw new Error('Das ist keine Sicherung dieses Programms.'); return { ids: list.map((t: any) => createTeam(app.db, String(t.name ?? 'Import'), String(t.format), teamIn(t.team, t.format), 'import', t.constraints)) }; },
+  'data.import': (app, p) => { const j = JSON.parse(str(p.json, tx`File`, 40_000_000)); const list = j.app === 'xtrabattle' ? j.teams ?? [j] : null; if (!Array.isArray(list)) throw new Error(tx`This is not a backup from this program.`); return { ids: list.map((t: any) => createTeam(app.db, String(t.name ?? 'Import'), String(t.format), teamIn(t.team, t.format), 'import', t.constraints)) }; },
 };
