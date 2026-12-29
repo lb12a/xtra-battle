@@ -11,9 +11,11 @@ import type { Store } from '../core/db.ts';
 
 export interface Preset { id: string; label: string; target: number; ceiling: number; maxThreads: number; batteryPause: boolean; note: string }
 const N = os.availableParallelism();
+/** A fifth of the threads stays free: three of sixteen, one of four. */
+const BALANCED = Math.max(1, N - Math.max(1, Math.round(N * 0.2)));
 export const PRESETS: Preset[] = [
   { id: 'quiet', label: 'Quiet', target: 0.3, ceiling: 0.45, maxThreads: Math.max(1, Math.round(N * 0.3)), batteryPause: true, note: 'For working alongside, with quiet fans' },
-  { id: 'balanced', label: 'Balanced', target: 0.8, ceiling: 0.9, maxThreads: Math.max(1, N - 3), batteryPause: true, note: 'Default: high speed while the PC stays responsive' },
+  { id: 'balanced', label: 'Balanced', target: 0.8, ceiling: 0.9, maxThreads: BALANCED, batteryPause: true, note: 'Default: high speed while the PC stays responsive' },
   { id: 'performance', label: 'Performance', target: 0.85, ceiling: 0.9, maxThreads: Math.max(1, N - 1), batteryPause: false, note: "For when you don't need the PC right now" },
 ];
 export interface GovernorConfig { preset: string; target: number; ceiling: number; maxThreads: number; maxRamShare: number; batteryPause: boolean; batteryThreads: number }
@@ -57,7 +59,7 @@ export class Governor {
     const n = { ...this.cfg, ...(p ? { target: p.target, ceiling: p.ceiling, maxThreads: p.maxThreads, batteryPause: p.batteryPause } : {}), ...c };
     const num = (x: unknown, lo: number, hi: number, d: number) => (typeof x === 'number' && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d);
     // Never the whole machine: 95 % is the highest ceiling anyone can set.
-    this.cfg = { preset: String(n.preset ?? 'custom'), ceiling: num(n.ceiling, 0.15, 0.95, 0.9), target: 0, maxThreads: Math.round(num(n.maxThreads, 1, N, N - 3)), maxRamShare: num(n.maxRamShare, 0.4, 0.95, 0.85), batteryPause: !!n.batteryPause, batteryThreads: Math.round(num(n.batteryThreads, 1, N, 4)) };
+    this.cfg = { preset: String(n.preset ?? 'custom'), ceiling: num(n.ceiling, 0.15, 0.95, 0.9), target: 0, maxThreads: Math.round(num(n.maxThreads, 1, N, BALANCED)), maxRamShare: num(n.maxRamShare, 0.4, 0.95, 0.85), batteryPause: !!n.batteryPause, batteryThreads: Math.round(num(n.batteryThreads, 1, N, 4)) };
     this.cfg.target = Math.min(num(n.target, 0.1, 0.92, 0.8), this.cfg.ceiling - 0.03);
     this.threads = Math.min(this.threads, this.cfg.maxThreads);
     this.db.setKv('governor', this.cfg);

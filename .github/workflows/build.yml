@@ -26,7 +26,8 @@ jobs:
       - name: Fetch simulators, build engine and interface
         run: node scripts/setup.mjs
       - run: npm run check
-      - run: npm test
+      - name: Tests
+        run: node --test --test-concurrency=2 "tests/*.test.ts"
       - run: npm run stage
       - name: Package
         run: npx electron-builder ${{ matrix.args }} --publish never

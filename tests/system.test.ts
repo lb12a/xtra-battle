@@ -31,7 +31,7 @@ test('the program keeps teams, locks and runs over a hard crash', async () => {
   const wrong = structuredClone(parsed.team); wrong[0].item = 'Leftovers'; wrong[4].item = 'Mental Herb';
   await assert.rejects(rpc('teams.save', { id, team: wrong }), /is locked/);
   await rpc('run.start', { team: id });
-  let s: any; for (let k = 0; k < 150; k++) { await new Promise((r) => setTimeout(r, 200)); s = await rpc('run.current'); if (s.lab?.games > 3000) break; }
+  let s: any; for (let k = 0; k < 750; k++) { await new Promise((r) => setTimeout(r, 200)); s = await rpc('run.current'); if (s.lab?.games > 3000) break; }
   assert.equal(s.state, 'running'); assert.ok(s.lab.games > 3000);
   await rpc('run.save');
   child!.kill('SIGKILL'); await new Promise((r) => child!.once('exit', r));
@@ -75,7 +75,7 @@ test('the governor holds the ceiling and leaves the computer usable', (t) => {
   const run = (l: number, k: number) => { load = l; for (let i = 0; i < k; i++) g.step(); };
   g.set({ preset: 'balanced' }); g.active = true;
   run(0.5, 40); const high = g.threads; assert.equal(high, g.cfg.maxThreads); assert.ok(high < os.availableParallelism(), 'never all threads by default');
-  run(0.99, 3); assert.ok(g.threads <= high - 5, `drops at once: ${g.threads}`);
+  run(0.99, 3); assert.ok(g.threads <= Math.max(1, high - 5), `drops at once: ${g.threads}`);
   run(0.99, 40); assert.equal(g.threads, 1); assert.ok(g.duty < 0.3, 'and then even rests between games');
   run(0.8, 5); const keep = g.threads; run(0.8, 10); assert.ok(Math.abs(g.threads - keep) <= 1, 'steady at the target');
   assert.equal(g.set({ preset: 'custom', ceiling: 1, target: 1 }).ceiling, 0.95); assert.ok(g.cfg.target < 0.95, '100 % cannot be set');

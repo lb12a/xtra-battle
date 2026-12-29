@@ -1,6 +1,6 @@
 # Reddit post
 
-Before posting, read the rules of the subreddit: some want a flair, some allow self-made tools only on certain days. Add one clip or the picture `docs/media/lab.png`. Replace LINK with the address of the project.
+Before posting, read the rules of the subreddit: some want a flair, some allow self-made tools only on certain days. Add one clip or the picture `docs/media/lab.png`.
 
 **Title**
 
@@ -16,7 +16,7 @@ It also has matchup plans (who to bring, leads, turn one), a damage calculator, 
 
 Runs on your own PC, Windows, Mac and Linux. No account, no ads, nothing uploaded. Made for Pokémon Champions Reg M-D.
 
-LINK
+https://github.com/lb12a/xtra-battle
 
 The installers aren't signed, so your system will warn you on the first start. The code and the builds are public. I'd love to hear where its suggestions are wrong.
 
