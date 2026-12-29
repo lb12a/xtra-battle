@@ -191,7 +191,7 @@ export const API: Record<string, (app: App, p: P) => any> = {
     const val = (ids: number[]) => d.pool.reduce((s, o) => s + d.w.get(o.id)! * Math.max(...ids.map((i) => { const c = d.cells[i].get(o.id)!; return (c.w + c.t / 2 + 2) / (c.w + c.l + c.t + 4); })), 0);
     const pick: number[] = [];
     while (pick.length < Math.min(3, ts.length)) { const k = ts.map((_, i) => i).filter((i) => !pick.includes(i)).sort((a, b) => val([...pick, b]) - val([...pick, a]))[0]; pick.push(k); }
-    return { opponents: r.pool.length, teams: ts.map((t, i) => ({ id: t.id, name: t.name, species: t.team.map((s) => s.species), ...r.scores[i], worst: r.tails[i], groups: groupsOf(r.pool, r.w, r.cells[i]) })), pick: pick.map((i, k) => ({ id: ts[i].id, name: ts[i].name, covered: val(pick.slice(0, k + 1)) })) };
+    return { opponents: r.pool.length, judges: d.pool.length, teams: ts.map((t, i) => ({ id: t.id, name: t.name, species: t.team.map((s) => s.species), ...r.scores[i], worst: r.tails[i], groups: groupsOf(r.pool, r.w, r.cells[i]) })), pick: pick.map((i, k) => ({ id: ts[i].id, name: ts[i].name, covered: val(pick.slice(0, k + 1)) })) };
   }),
 
   // ---- tools
