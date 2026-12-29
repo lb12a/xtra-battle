@@ -7,6 +7,7 @@ import { toID } from '../core/ps.ts';
 import { hash32, Rng } from '../core/rng.ts';
 import { teamHash } from '../core/team.ts';
 import type { PSet, Team } from '../core/types.ts';
+import { buildSet, type World } from '../opt/operators.ts';
 import { getPrior, guessPoints } from './providers.ts';
 
 export const ENOUGH = 40;
@@ -21,7 +22,15 @@ export function completeLadder(db: Store, format: string): number {
     const team: Team = [];
     for (const id of ids) {
       const info = f.species.get(id), p = prior.mons[id];
-      if (!info || !p) return null;
+      if (!info) return null;
+      if (!p) {
+        // New in this regulation: no usage yet, so a set from its own stats
+        // and moves. Leaving such teams out would hide the newest threats.
+        const s = buildSet({ f, rng, prior, lib: new Map() } as unknown as World, info.name, new Set(team.map((x) => x.item)));
+        if (!s) return null;
+        team.push(s);
+        continue;
+      }
       const legal = new Set(info.moves), moves: string[] = [];
       const pool = p.moves.filter((m) => legal.has(m[0]));
       while (moves.length < 4) { const m = rng.weighted(pool.filter((x) => !moves.includes(x[0])), (x) => x[1]); if (!m) break; moves.push(m[0]); }
@@ -44,7 +53,10 @@ export function completeLadder(db: Store, format: string): number {
   if (!out.length) return 0;
   db.tx(() => {
     db.run("DELETE FROM meta_teams WHERE format=? AND source='ladder'", format);
-    for (const [ref, r, team] of out) db.run('INSERT INTO meta_teams VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0)', ref, format, 'ladder', teamHash(team), r.species, JSON.stringify(team), `Showdown-Rangliste, Sets nach Smogon ${prior.month} ergänzt`, r.date, null, null, r.w, r.l, r.rating);
+    for (const [ref, r, team] of out) {
+      const guessed = team.filter((s) => !prior.mons[toID(s.species)]).map((s) => s.species);
+      db.run('INSERT INTO meta_teams VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0)', ref, format, 'ladder', teamHash(team), r.species, JSON.stringify(team), `Showdown-Rangliste, Sets nach Smogon ${prior.month} ergänzt${guessed.length ? `, ${guessed.join(' und ')} geschätzt` : ''}`, r.date, null, null, r.w, r.l, r.rating);
+    }
   });
   return out.length;
 }

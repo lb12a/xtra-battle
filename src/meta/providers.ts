@@ -218,7 +218,9 @@ export async function updateReplays(db: Store, format: string): Promise<{ rows: 
   const base = 'https://replay.pokemonshowdown.com';
   const prior = getPrior(db, format);
   let fresh = 0, sheets = 0;
-  for (const [id, pages] of [[`${format}bo3`, 5], [format, 2]] as [string, number][]) {
+  // Without tournament lists the ladder is all there is: read more of it.
+  const only = !db.get("SELECT 1 FROM meta_teams WHERE format=? AND source='limitless' LIMIT 1", format);
+  for (const [id, pages] of [[`${format}bo3`, 5], [format, only ? 10 : 2]] as [string, number][]) {
     const rows: any[] = [];
     for (const sort of ['&sort=rating', '']) {
       let before = '';
@@ -230,7 +232,7 @@ export async function updateReplays(db: Store, format: string): Promise<{ rows: 
         before = `&before=${r[r.length - 1].uploadtime}`;
       }
     }
-    const uniq = [...new Map(rows.map((r) => [r.id, r])).values()].filter((r) => !db.get('SELECT 1 FROM ladder WHERE ref=?', `${r.id}:p1`)).slice(0, 220);
+    const uniq = [...new Map(rows.map((r) => [r.id, r])).values()].filter((r) => !db.get('SELECT 1 FROM ladder WHERE ref=?', `${r.id}:p1`)).slice(0, only ? 500 : 220);
     const logs = await mapLimit(uniq, 5, async (r) => { try { return { r, log: await (await get(`${base}/${r.id}.log`)).text() }; } catch { return null; } });
     db.tx(() => {
       for (const x of logs) {

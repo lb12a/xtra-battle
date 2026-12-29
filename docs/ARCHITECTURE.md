@@ -36,6 +36,8 @@ xtra-engine (Rust, engine/)   PikaPro + search AI + value network + training
 | search | 7x7, one refinement | adds two playouts |
 | search-deep | 9x9, three refinements, one more turn | adds six playouts |
 
+Measured on 2026-12-29 with the shipped network, win rate of the first against the second: greedy/random 97.7 %, heuristic/greedy 54.7 % ± 1.5, search-fast/heuristic 79.0 % ± 1.8, search/search-fast 57.1 % ± 2.2, learned evaluation/hand-written 57.9 % ± 1.8. For search-deep/search 51.2 % ± 4.0 no difference is proven.
+
 * Each turn is a matrix game solved with regret matching+. The result is a mixed strategy, so the AI does not become predictable.
 * Preview: every plan meets the same few answers, the best form a matrix, and plans left out may join when they beat the current answer (double oracle). Solutions are cached by teams, level and network.
 * Hidden information: the AI knows species, moves, items and abilities (open team sheets) but guesses Stat Points and the unseen bench (`Belief`). Known gap: it sees through Illusion.
@@ -45,7 +47,7 @@ xtra-engine (Rust, engine/)   PikaPro + search AI + value network + training
 
 Opponents are split into three groups that never mix. Teams sharing five of six Pokémon stay in one group, and a group, once given, is kept.
 
-1. **Train (about half).** Six islands propose changes. A Bayesian linear model predicts which are promising, bandits learn which kinds of change pay off, and racing gives many variants few games and few variants many games. All comparisons use the same opponents and seeds (common random numbers).
+1. **Train (about half).** Six islands propose changes. A Bayesian linear model predicts which are promising, bandits learn which kinds of change pay off, and racing gives many variants few games and few variants many games. Where fewer than 150 opponents are known, finalists play all of them. All comparisons use the same opponents and seeds (common random numbers).
 2. **Select (about a third).** The best candidate is first re-measured with fresh games. Then it must beat the current best on opponents it was never optimised against: two looks, after 24 and 72 games per opponent, at one shared error level.
 3. **Holdout (about a sixth).** After each promotion the stronger `search` AI plays the original, the new and the previous team. A clear loss undoes the promotion. The win rate in the app comes from here.
 

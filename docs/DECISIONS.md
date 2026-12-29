@@ -23,3 +23,15 @@ Each entry: what was chosen, why, and what was measured.
 **10. Usage data.** Smogon has no statistics for Regulation M-D yet. Stat Point spreads come from the previous regulation and are labelled as an assumption in the app. Smogon lists Mega forms apart from the base form: usage is added up, spreads are kept per form. Pikalytics disallows its data paths for robots, so it is not used.
 
 **11. Win rates are AI against AI.** Both sides use the same AI. The rate compares teams. It does not promise a ladder rating.
+
+**12. Example run.** Team with Gholdengo @ Choice Scarf, its four moves locked, 10.5 minutes, 490,772 games, 539 variants, four promotions. Final test against 117 opponents nothing was tuned on: 38.9 % to 69.2 % (+30.3 ± 4.8). The last step replaced four Pokémon at once after nine rounds without progress. The gain was then checked with fresh seeds at five AI levels:
+
+| Both sides play as | Before | After | Difference |
+|---|---|---|---|
+| greedy | 46.2 % | 57.1 % | +10.8 ± 4.4 |
+| heuristic | 48.6 % | 65.8 % | +17.3 ± 3.5 |
+| search-fast | 40.7 % | 68.8 % | +28.1 ± 5.2 |
+| search | 38.7 % | 71.1 % | +32.5 ± 4.7 |
+| search-deep | 38.9 % | 69.8 % | +30.9 ± 6.3 |
+
+The gain is smaller when both sides play badly. Other teams and other runs will differ.

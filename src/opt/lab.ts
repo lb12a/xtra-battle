@@ -224,6 +224,12 @@ export class Lab {
     }
   }
 
+  /** Blocks a finalist plays: 12 of 20, or all where few opponents are known. */
+  private get reach(): number { return this.blockOf.size < 150 ? this.cfg.blocks : Math.min(12, this.cfg.blocks); }
+  /** Games a team needs before it is judged. With few known opponents the
+   *  usual number is out of reach, there nearly the whole list has to do. */
+  private enough(n: number): number { return Math.min(n, Math.floor(0.85 * 8 * this.blockOf.size * this.reach / this.cfg.blocks)); }
+
   private blockIds(b: number): number[] { return [...this.blockOf].filter(([id, k]) => k === b % this.cfg.blocks && this.byId.has(id)).map((x) => x[0]); }
 
   /** Plays the next `count` blocks for every entry; the incumbent always has
@@ -334,9 +340,9 @@ export class Lab {
     this.variants += field.length;
     const all = field;
     // Racing: many variants play little, few play a lot.
-    const steps: [number, number][] = [[1, 0.5], [1, 0.5], [3, 0.45], [7, 1]];
+    const steps: [number, number][] = [[1, 0.5], [1, 0.5], [3, 0.45], [this.reach - 5, 1]];
     for (const [n, [blocks, keep]] of steps.entries()) {
-      this.phase = ['Schnelltest', 'Vergleich', 'Vertiefung', 'Volle Gegnerliste'][n];
+      this.phase = ['Schnelltest', 'Vergleich', 'Vertiefung', 'Lange Gegnerliste'][n];
       await this.race(field, blocks);
       const hope = (x: Entry) => x.diff + 0.35 * x.se;
       field = [...field].sort((a, b) => hope(b) - hope(a));
@@ -351,7 +357,7 @@ export class Lab {
       const r = (k + 0.5) / ranked.length;
       this.bandits[x.island].reward(x.op, r > 0.8 && x.diff > 0 ? 1 : r > 0.5 ? 0.35 : 0);
       if (r > 0.6) this.admit(x);
-      if (x.score.games >= 600) this.keep(x);
+      if (x.score.games >= this.enough(600)) this.keep(x);
       this.record(x, finalists.has(x.hash) ? 'voll' : 'aussortiert');
     }));
     for (let i = 0; i < ISLANDS.length; i++) {
@@ -364,7 +370,7 @@ export class Lab {
 
   /** The most promising team, unless it has been tested against this best. */
   private async challenge(list: Entry[]): Promise<void> {
-    const t = list.filter((x) => x.hash !== this.best.hash && !this.tested.has(`${x.hash}:${this.best.hash}`) && x.score.games >= 1200)
+    const t = list.filter((x) => x.hash !== this.best.hash && !this.tested.has(`${x.hash}:${this.best.hash}`) && x.score.games >= this.enough(1200))
       .map((x) => { const d = paired(x.cells, this.best.cells, this.weights); return { x, d }; }).filter((q) => q.d.z > 0.9 && q.d.diff > 0.004).sort((a, b) => b.d.z - a.d.z)[0];
     if (!t) { this.stall++; return; }
     // Marked as tested only once it is: a pause in between loses nothing.
@@ -446,7 +452,7 @@ export class Lab {
     const by = (a: Entry, b: Entry) => this.lower(a) > this.lower(b);
     put(`art:${archetype(this.f, x.team)}`, by);
     const real = (e: Entry) => { let w = 0, s = 0; for (const [id, c] of e.cells) if (this.byId.get(id)?.category === 'meta') { const q = this.weights.get(id) ?? 0; w += q; s += q * rateOf(c); } return w ? s / w : 0; };
-    if (x.score.games >= 1600) {
+    if (x.score.games >= this.enough(1600)) {
       put('meta', (a, b) => real(a) > real(b));
       put('robust', (a, b) => tail(a.cells, this.weights, 0.2) > tail(b.cells, this.weights, 0.2));
       const rare = (e: Entry) => e.team.filter((s) => (this.world.meta.species.find((m) => m.id === toID(s.species))?.usage ?? 0) < 0.03).length;
@@ -549,7 +555,7 @@ export class Lab {
       const old = this.db.all("SELECT id FROM opponents WHERE run_id=? AND category='adversarial' AND active=1 ORDER BY id DESC LIMIT -1 OFFSET 24", this.runId);
       for (const o of old) this.db.run('UPDATE opponents SET active=0 WHERE id=?', o.id);
       // The strongest unlike teams of this run become opponents too.
-      const elite = [...this.archive.values()].filter((x) => x.score.games >= 1600 && x.score.rate > 0.5 && x.team.filter((s) => this.best.team.some((o) => o.species === s.species)).length <= 3).sort((a, b) => this.lower(b) - this.lower(a)).slice(0, 2);
+      const elite = [...this.archive.values()].filter((x) => x.score.games >= this.enough(1600) && x.score.rate > 0.5 && x.team.filter((s) => this.best.team.some((o) => o.species === s.species)).length <= 3).sort((a, b) => this.lower(b) - this.lower(a)).slice(0, 2);
       for (const x of elite) this.db.run("INSERT OR IGNORE INTO opponents(format,hash,team,category,split,weight,label,archetype,origin,run_id,created) VALUES(?,?,?,'ai','train',1,?,?,?,?,?)", this.format, x.hash, JSON.stringify(x.team), x.team.slice(0, 3).map((s) => s.species).join(', '), archetype(this.f, x.team), `Im Labor entwickelt: ${Math.round(100 * x.score.rate)} % Siege`, this.runId, Date.now());
       if (added || elite.length) this.loadOpponents();
     });

@@ -10,7 +10,7 @@ All 19 pages of the interface, scout, matchup plans, portfolio, replay analysis,
 
 ## Open
 
-* **Singles (BSS M-D).** The engine matches Showdown in 1,500 of 1,500 battles, but no public team lists exist. Opponents come from ladder previews with sets filled in from Smogon usage, and only a few dozen of them. Results there are less reliable, and no network has been trained for it.
+* **Singles (BSS M-D).** The engine matches Showdown in 1,500 of 1,500 battles, but no public team lists exist. Opponents come from ladder previews. Their sets are filled in from Smogon usage of the previous regulation, and Pokémon without usage get a guessed set. Results there are less reliable than in doubles, and no network has been trained for it. A 100 second trial went from 56.1 % to 64.1 % (+8.0 ± 6.2) in the final test.
 * **Other formats.** The registry lists them, but only formats with a stored engine comparison should be trusted.
 * **Illusion.** The AI sees through Zoroark's disguise.
 * **Best of three.** The plan models game two as the opponent's best answer to the main plan. There is no full search over a set.
