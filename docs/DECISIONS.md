@@ -1,0 +1,25 @@
+# Technical decisions
+
+Each entry: what was chosen, why, and what was measured.
+
+**1. Two simulators.** Showdown is right but slow. PikaPro is fast but young. The fast one plays, Showdown checks it. In the format this tool was built for, all 6,000 compared battles were identical, and a deliberately wrong engine was caught in 20 of 20 battles.
+
+**2. Rust worker, Node process, browser window.** No Electron, no Python, no CUDA. Node 24 runs TypeScript and has SQLite built in, so the only runtime dependency is Preact.
+
+**3. Open team sheets.** Champions tournaments publish species, moves, items and abilities. Stat Points stay hidden, so the AI has to guess them.
+
+**4. Three opponent groups.** A team tuned on the same opponents it is judged on looks better than it is. In one twelve-minute run the training score rose by 24 points and the holdout by 17. Only the second number is shown as proof.
+
+**5. More opponents instead of more games each.** For new Pokémon the uncertainty comes mainly from differences between opponents, not from luck in the games. The split therefore gives 36 % of the teams to decisions.
+
+**6. The bar for promotions has an upper limit.** It used to rise with every attempt. After 20 attempts a real gain of three points was refused, and the run stood still. Now no attempt gets less than 1 % error level, close candidates get three times the games, and a fresh re-measurement filters lucky candidates first. Cost: about one wrong promotion per hundred attempts, and a team that is clearly worse still fails.
+
+**7. Fair team preview.** In mirror matches the first version favoured one seat (46.7 % instead of 50 %), because plans were compared against different random answers. All plans now meet the same answers. Mirror matches vary only as much as luck explains.
+
+**8. Playouts at preview.** Playing the remaining plan pairs to the end twice won 54.5 % ± 2.3 against the version without (search) and 55.3 % ± 2.0 with three playouts (search-fast). It is expensive, so racing goes without and decisions use it.
+
+**9. Preview cache and eight games per pairing.** Solving the preview took about 70 % of a four-game pairing. Repeated pairings now run 3 to 14 times faster.
+
+**10. Usage data.** Smogon has no statistics for Regulation M-D yet. Stat Point spreads come from the previous regulation and are labelled as an assumption in the app. Pikalytics disallows its data paths for robots, so it is not used.
+
+**11. Win rates are AI against AI.** Both sides use the same AI. The rate compares teams. It does not promise a ladder rating.
