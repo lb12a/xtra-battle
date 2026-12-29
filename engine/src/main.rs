@@ -143,7 +143,10 @@ struct EvalJob {
     base: [u64; 2],
     cache: PreviewCache,
     matchups: Vec<Matchup>,
-    offsets: Vec<u32>,
+    /// Matchup and game number of every piece of work: the first game of each
+    /// matchup, then the second. Threads would otherwise all wait for the
+    /// preview of one matchup, and a cancelled job would be lopsided.
+    order: Vec<(u32, u32)>,
     total: u32,
     agents: [(Kind, Arc<Model>); 2],
     tables: Arc<info::Tables>,
@@ -240,10 +243,7 @@ impl Job for EvalJob {
     }
     fn run(&self, k: usize) {
         if !self.cancelled.load(Ordering::Relaxed) {
-            // Round robin over matchups, so a cancelled job still has
-            // balanced partial results.
-            let mi = self.offsets.partition_point(|&o| o as usize <= k) - 1;
-            let g = k as u32 - self.offsets[mi];
+            let (mi, g) = (self.order[k].0 as usize, self.order[k].1);
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.game(mi, g)));
             let mut t = self.matchups[mi].tally.lock().unwrap();
             match r {
@@ -329,9 +329,8 @@ fn eval_job(sh: &Shared, v: &Value) -> Result<Option<EvalJob>, String> {
     for (i, t) in teams.iter().enumerate() {
         t.validate(&format).map_err(|e| format!("team {i}: {e}"))?;
     }
-    let mut offsets = vec![];
     let mut total = 0;
-    let mut matchups = vec![];
+    let mut matchups: Vec<Matchup> = vec![];
     for m in v["matchups"].as_array().ok_or("matchups missing")? {
         let g = |k: &str| m[k].as_u64().unwrap_or(0);
         let (a, b, n) = (g("a") as usize, g("b") as usize, g("n") as u32);
@@ -341,7 +340,6 @@ fn eval_job(sh: &Shared, v: &Value) -> Result<Option<EvalJob>, String> {
         if n == 0 {
             continue;
         }
-        offsets.push(total);
         total += n;
         matchups.push(Matchup { a, b, n, seed: g("seed"), plan: plan_of(&m["planA"], &format), foe_plan: plan_of(&m["planB"], &format), previews: OnceLock::new(), tally: Mutex::default() });
     }
@@ -351,6 +349,8 @@ fn eval_job(sh: &Shared, v: &Value) -> Result<Option<EvalJob>, String> {
     if total == 0 {
         return Ok(None);
     }
+    let most = matchups.iter().map(|m| m.n).max().unwrap_or(0);
+    let order = (0..most).flat_map(|g| matchups.iter().enumerate().filter(move |(_, m)| g < m.n).map(move |(i, _)| (i as u32, g))).collect();
     Ok(Some(EvalJob {
         id: v["id"].clone(),
         prio: v["prio"].as_i64().unwrap_or(0),
@@ -362,7 +362,7 @@ fn eval_job(sh: &Shared, v: &Value) -> Result<Option<EvalJob>, String> {
         format,
         teams,
         matchups,
-        offsets,
+        order,
         total,
         agents,
         next: AtomicUsize::new(0),
@@ -450,6 +450,10 @@ impl Job for TrainJob {
     }
     fn run(&self, k: usize) {
         if !self.cancelled.load(Ordering::Relaxed) {
+            // Neighbouring pieces of work belong to different pairings, so no
+            // thread waits for another one's preview.
+            let groups = self.games / 4;
+            let k = (k % groups) * 4 + k / groups;
             let (group, n) = (k / 4, self.teams.len() as u32);
             let mut r = pikapro::BattleRng::new(Seed::fast(self.seed.wrapping_add(group as u64 * 7919)));
             let (x, y) = (r.random(n) as usize, r.random(n) as usize);
@@ -789,7 +793,7 @@ fn handle(sh: &Arc<Shared>, pool: &Arc<Pool>, v: Value) -> Result<(), String> {
                 tables: sh.tables(&format),
                 format,
                 teams,
-                games: v["games"].as_u64().unwrap_or(1000).max(1) as usize,
+                games: (v["games"].as_u64().unwrap_or(1000).max(1) as usize).next_multiple_of(4),
                 kind,
                 model,
                 seed: v["seed"].as_u64().unwrap_or(1),
