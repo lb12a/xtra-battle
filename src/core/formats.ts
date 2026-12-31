@@ -86,7 +86,7 @@ export function emptySpread(): Spread {
 
 export function toPS(set: PSet, p?: FormatProfile): any {
   return {
-    name: set.name ?? '', species: set.species, item: set.item, ability: set.ability, moves: [...set.moves], nature: set.nature,
+    name: set.name ?? '', species: set.species, item: set.item, ability: set.ability, moves: [...set.moves], nature: set.nature || 'Serious',
     evs: { ...set.points }, ivs: set.ivs ?? { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 }, level: p?.level ?? set.level,
     gender: set.gender ?? '', teraType: set.tera,
   };

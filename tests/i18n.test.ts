@@ -48,7 +48,7 @@ test('values are filled in once and numbers follow the language', () => {
 test('every fixed name has a German version', async () => {
   const [{ ISLANDS, PHASES }, { OPS }, { ROLE_LABEL }, { CATEGORY_LABEL }, { PRESETS }, { PROVIDERS }] = await Promise.all([import('../src/opt/lab.ts'), import('../src/opt/operators.ts'), import('../src/meta/archetype.ts'), import('../src/meta/pool.ts'), import('../src/server/governor.ts'), import('../src/meta/providers.ts')]);
   const tell = [...fs.readFileSync(path.join(root, 'ui/arena.tsx'), 'utf8').matchAll(/^ {2}'[^']+': '([^']+)',$/gm)].map((m) => m[1]);
-  assert.equal(tell.length, PHASES.length + 2);
-  const names = [...PHASES, ...ISLANDS.flatMap((i) => [i.name, i.goal]), ...Object.values(OPS), ...Object.values(ROLE_LABEL), ...Object.values(CATEGORY_LABEL), ...PRESETS.flatMap((p) => [p.label, p.note]), ...PROVIDERS.map((p) => p.label), ...tell, 'Preparing', 'Measuring the original team', 'Stopped'];
+  assert.equal(tell.length, PHASES.length + 3);
+  const names = [...PHASES, ...ISLANDS.flatMap((i) => [i.name, i.goal]), ...Object.values(OPS), ...Object.values(ROLE_LABEL), ...Object.values(CATEGORY_LABEL), ...PRESETS.flatMap((p) => [p.label, p.note]), ...PROVIDERS.map((p) => p.label), ...tell, 'Preparing', 'Measuring the original team', 'Completing your team', 'Stopped'];
   assert.deepEqual(names.filter((x) => !DE[x]), []);
 });

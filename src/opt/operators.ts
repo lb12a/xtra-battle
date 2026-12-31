@@ -28,7 +28,7 @@ export interface World {
 
 export const OPS: Record<string, string> = {
   move: 'Swap a move', item: 'Swap an item', nature: 'Change the nature', points: 'Shift stat points', speed: 'Adjust the speed', set: 'Adopt a full set', ability: 'Change the ability',
-  swap1: 'Replace one Pokémon', swap2: 'Replace two Pokémon', swap3: 'Replace three Pokémon', core: 'Adopt a core', cross: 'Cross two teams', wild: 'Try an outsider', megaswap: 'Switch the Mega plan',
+  swap1: 'Replace one Pokémon', swap2: 'Replace two Pokémon', swap3: 'Replace three Pokémon', core: 'Adopt a core', cross: 'Cross two teams', wild: 'Try an outsider', fill: 'Fill the open spots', memory: 'Strong in an earlier run', megaswap: 'Switch the Mega plan',
   'fix-bulk': 'Survive a close KO', 'fix-speed': 'Get faster', 'fix-resist': 'Add a resist item', 'fix-counter': 'Add a counter', 'fix-hit': 'Add a fitting move', 'fix-passenger': 'Replace the weakest member',
 };
 
@@ -45,7 +45,7 @@ function openMoves(s: PSet, l: SetLock | null): number[] { return s.moves.map((m
 
 const RESIST: Record<string, string> = { Fire: 'Occa Berry', Water: 'Passho Berry', Electric: 'Wacan Berry', Grass: 'Rindo Berry', Ice: 'Yache Berry', Fighting: 'Chople Berry', Poison: 'Kebia Berry', Ground: 'Shuca Berry', Flying: 'Coba Berry', Psychic: 'Payapa Berry', Bug: 'Tanga Berry', Rock: 'Charti Berry', Ghost: 'Kasib Berry', Dragon: 'Haban Berry', Dark: 'Colbur Berry', Steel: 'Babiri Berry', Normal: 'Chilan Berry', Fairy: 'Roseli Berry' };
 const BOOST: Record<string, string> = { Fire: 'Charcoal', Water: 'Mystic Water', Electric: 'Magnet', Grass: 'Miracle Seed', Ice: 'Never-Melt Ice', Fighting: 'Black Belt', Poison: 'Poison Barb', Ground: 'Soft Sand', Flying: 'Sharp Beak', Psychic: 'Twisted Spoon', Bug: 'Silver Powder', Rock: 'Hard Stone', Ghost: 'Spell Tag', Dragon: 'Dragon Fang', Dark: 'Black Glasses', Steel: 'Metal Coat', Normal: 'Silk Scarf', Fairy: 'Fairy Feather' };
-const GOOD_ITEMS = ['Sitrus Berry', 'Focus Sash', 'Life Orb', 'Choice Scarf', 'Assault Vest', 'Leftovers', 'Choice Specs', 'Choice Band', 'Lum Berry', 'Mental Herb', 'Rocky Helmet', 'White Herb', 'Weakness Policy', 'Expert Belt', 'Wide Lens', 'Covert Cloak', 'Safety Goggles', 'Clear Amulet', 'Booster Energy'];
+export const GOOD_ITEMS = ['Sitrus Berry', 'Focus Sash', 'Life Orb', 'Choice Scarf', 'Assault Vest', 'Leftovers', 'Choice Specs', 'Choice Band', 'Lum Berry', 'Mental Herb', 'Rocky Helmet', 'White Herb', 'Weakness Policy', 'Expert Belt', 'Wide Lens', 'Covert Cloak', 'Safety Goggles', 'Clear Amulet', 'Booster Energy'];
 const STATUS_VALUE: Record<string, number> = { protect: 60, detect: 50, fakeout: 75, tailwind: 85, trickroom: 55, followme: 75, ragepowder: 75, willowisp: 45, taunt: 50, encore: 50, partingshot: 65, helpinghand: 45, icywind: 70, nastyplot: 60, swordsdance: 60, calmmind: 55, dragondance: 65, quiverdance: 75, spore: 90, sleeppowder: 65, thunderwave: 40, wideguard: 45, auroraveil: 60, reflect: 35, lightscreen: 35, recover: 40, roost: 40, haze: 25, coaching: 40, lifedew: 35, yawn: 35, snarl: 0 };
 
 function moveValue(f: FormatData, species: string, name: string): number {
@@ -108,7 +108,7 @@ export function buildSet(w: World, species: string, taken: Set<string>): PSet | 
 function freeItem(team: Team, k: number, item: string): boolean { return !item || !team.some((s, i) => i !== k && toID(s.item) === toID(item)); }
 const taken = (team: Team, except: number[] = []): Set<string> => new Set(team.filter((_, i) => !except.includes(i)).map((s) => s.item));
 
-function pickSpecies(w: World, team: Team, wild: boolean): string | null {
+export function pickSpecies(w: World, team: Team, wild: boolean): string | null {
   const nums = new Set(team.map((s) => w.f.dex.species.get(s.species).num));
   const ids = new Set(team.map((s) => toID(s.species)));
   const ban = new Set(w.c.mustNotInclude.map(toID));
@@ -364,16 +364,17 @@ export async function propose(w: World, parent: Team, op: string): Promise<Propo
 export function describe(a: Team, b: Team): string {
   const out: string[] = [];
   const left = b.filter((s) => !a.some((o) => o.species === s.species)), gone = a.filter((s) => !b.some((o) => o.species === s.species));
-  if (left.length) out.push(`${gone.map((s) => s.species).join(', ')} → ${left.map((s) => s.species).join(', ')}`);
+  if (left.length) out.push(gone.length ? `${gone.map((s) => s.species).join(', ')} → ${left.map((s) => s.species).join(', ')}` : `+ ${left.map((s) => s.species).join(', ')}`);
   for (const s of b) {
     const o = a.find((x) => x.species === s.species);
     if (!o) continue;
     const d: string[] = [];
-    if (o.item !== s.item) d.push(`${o.item} → ${s.item}`);
-    if (o.ability !== s.ability) d.push(`${o.ability} → ${s.ability}`);
-    if (o.nature !== s.nature) d.push(`${o.nature} → ${s.nature}`);
+    const none = tx`None`;
+    if (o.item !== s.item) d.push(`${o.item || none} → ${s.item || none}`);
+    if (o.ability !== s.ability) d.push(`${o.ability || none} → ${s.ability}`);
+    if (o.nature !== s.nature) d.push(`${o.nature || none} → ${s.nature}`);
     const mo = o.moves.filter((m) => !s.moves.includes(m)), mn = s.moves.filter((m) => !o.moves.includes(m));
-    if (mn.length) d.push(`${mo.join(', ')} → ${mn.join(', ')}`);
+    if (mn.length) d.push(mo.length ? `${mo.join(', ')} → ${mn.join(', ')}` : `+ ${mn.join(', ')}`);
     if (STATS.some((k) => o.points[k] !== s.points[k])) d.push(STATS.filter((k) => o.points[k] !== s.points[k]).map((k) => `${{ hp: tx`HP`, atk: tx`Atk`, def: tx`Def`, spa: 'SpA', spd: tx`SpD`, spe: tx`Spe` }[k]} ${o.points[k]}→${s.points[k]}`).join(', '));
     if (d.length) out.push(`${s.species}: ${d.join('; ')}`);
   }

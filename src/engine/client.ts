@@ -18,10 +18,12 @@ export interface MatchupResult {
   alive?: number[];
   speed?: [number, number][][];
   lostSeeds?: number[];
+  /** By tactic: games in force, wins, losses, ties of those it was played in, and in how many each step came up. */
+  tactics?: [number, number, number, number, number[]][];
   preview?: ({ value: number; own: [number[], number][]; foe: [number[], number][] } | null)[];
 }
 export type AgentSpec = string | { kind: string; model?: string };
-export interface EvalRequest { format: string; teams: string[]; matchups: MatchupSpec[]; agents: AgentSpec[]; prio?: number; detail?: boolean }
+export interface EvalRequest { format: string; teams: string[]; matchups: MatchupSpec[]; agents: AgentSpec[]; prio?: number; detail?: boolean; /** Tactics of every team `a`; `b` never has any. */ tactics?: object[] }
 export interface EvalResult { cancelled: boolean; ms: number; matchups: MatchupResult[] }
 
 export class Engine {

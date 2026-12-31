@@ -2,7 +2,10 @@
 // time; its state is always on disk.
 import { tx } from '../core/i18n.ts';
 import type { Store } from '../core/db.ts';
-import { check, normalise } from '../core/locks.ts';
+import { locksOfGiven, openParts, problemsIn } from '../core/draft.ts';
+import { loadFormat } from '../core/formats.ts';
+import { check, freeLock, normalise } from '../core/locks.ts';
+import { addNeeds, withTactics, type Tactic } from '../core/tactics.ts';
 import { teamHash } from '../core/team.ts';
 import type { Constraints, Team } from '../core/types.ts';
 import type { Engine } from '../engine/client.ts';
@@ -40,6 +43,12 @@ export class Runs {
     lab.onEvent = (kind, text, data) => {
       this.log(lab.runId, kind, text, data);
       if (kind === 'best') this.store(teamId, lab.runId, data.team, text, data);
+      // The completed team becomes a version too, and the run's original.
+      if (kind === 'filled') {
+        this.keep(teamId, lab.runId, data.team, tx`Completed (run ${lab.runId})`, null);
+        const r = JSON.parse(this.db.get('SELECT config FROM runs WHERE id=?', lab.runId)!.config);
+        this.db.run('UPDATE runs SET config=? WHERE id=?', JSON.stringify({ ...r, original: data.team }), lab.runId);
+      }
       // A version that failed its final test goes, unless it is in use already.
       if (kind === 'rollback') this.db.run('DELETE FROM versions WHERE team_id=? AND run_id=? AND hash=? AND id NOT IN (SELECT current FROM teams)', teamId, lab.runId, data.hash);
     };
@@ -52,22 +61,42 @@ export class Runs {
     if (!t) return;
     const orig = JSON.parse(this.db.get('SELECT team FROM versions WHERE id=?', t.current)!.team) as Team;
     if (check(orig, team, normalise(JSON.parse(t.constraints), orig), t.format).length) { this.log(runId, 'warn', tx`A result no longer matches the current locks and was not saved as a version.`); return; }
-    const h = teamHash(team);
-    if (this.db.get('SELECT 1 FROM versions WHERE team_id=? AND hash=?', teamId, h)) return;
-    this.db.run('INSERT INTO versions(team_id,parent,hash,team,label,source,run_id,stats,created) VALUES(?,?,?,?,?,?,?,?,?)', teamId, t.current, h, JSON.stringify(team), tx`Optimized (run ${runId})`, 'lab', runId, JSON.stringify({ diff: data.diff, se: data.se, games: data.games, rate: data.rate, change: data.change }), Date.now());
+    this.keep(teamId, runId, team, tx`Optimized (run ${runId})`, { diff: data.diff, se: data.se, games: data.games, rate: data.rate, change: data.change });
     this.onChange('version', { teamId, text });
   }
 
-  start(teamId: number, cfg: Partial<LabConfig> = {}): number {
-    if (this.state === 'running' || this.state === 'pausing') throw new Error(tx`An optimization is already running. Pause it first.`);
+  private keep(teamId: number, runId: number, team: Team, label: string, stats: object | null): void {
+    const t = this.db.get('SELECT current FROM teams WHERE id=?', teamId), h = teamHash(team);
+    if (!t || this.db.get('SELECT 1 FROM versions WHERE team_id=? AND hash=?', teamId, h)) return;
+    this.db.run('INSERT INTO versions(team_id,parent,hash,team,label,source,run_id,stats,created) VALUES(?,?,?,?,?,?,?,?,?)', teamId, t.current, h, JSON.stringify(team), label, 'lab', runId, stats && JSON.stringify(stats), Date.now());
+  }
+
+  /** Team, locks and tactics a run would start with. `hold`: what an
+   *  unfinished team already names stays fixed. */
+  plan(teamId: number, hold = true): { format: string; team: Team; c: Constraints; tactics: Tactic[] } {
     const t = this.db.get('SELECT * FROM teams WHERE id=?', teamId);
     if (!t) throw new Error(tx`Team not found.`);
-    const team = JSON.parse(this.db.get('SELECT team FROM versions WHERE id=?', t.current)!.team) as Team;
-    const c: Constraints = normalise(JSON.parse(t.constraints), team);
-    if (!this.db.get('SELECT 1 FROM opponents WHERE format=? AND active=1', t.format)) rebuildPool(this.db, t.format);
-    const config = { ...LAB_DEFAULTS, ...cfg, seed: Date.now() % 1e9 };
-    const id = this.db.run("INSERT INTO runs(team_id,format,state,config,created,updated) VALUES(?,?,'running',?,?,?)", teamId, t.format, JSON.stringify({ config, original: team, constraints: c }), Date.now(), Date.now());
-    const lab = new Lab(this.db, this.e, id, t.format, team, c, config);
+    const f = loadFormat(t.format), tactics = (JSON.parse(t.tactics) as Tactic[]).filter((x) => x.on);
+    let team = JSON.parse(this.db.get('SELECT team FROM versions WHERE id=?', t.current)!.team) as Team;
+    let c: Constraints = normalise(JSON.parse(t.constraints), team);
+    if (openParts(f, team, c)) {
+      const bad = problemsIn(t.format, team);
+      if (bad.length) throw new Error(tx`What you entered breaks a rule: ${bad[0]}`);
+      const more = addNeeds(f, team, tactics), given = locksOfGiven(more);
+      const locks = more.map((_, i) => c.locks[i] ?? freeLock());
+      c = normalise({ ...c, locks: hold ? locks.map((l, i) => ({ species: true, item: l.item || given[i].item, ability: l.ability || given[i].ability, nature: l.nature || given[i].nature, points: l.points || given[i].points, moves: given[i].moves })) : locks }, more);
+      team = more;
+    }
+    return { format: t.format, team, c: withTactics(c, team, tactics), tactics };
+  }
+
+  start(teamId: number, cfg: Partial<LabConfig> = {}, hold = true): number {
+    if (this.state === 'running' || this.state === 'pausing') throw new Error(tx`An optimization is already running. Pause it first.`);
+    const { format, team, c, tactics } = this.plan(teamId, hold), f = loadFormat(format);
+    if (!this.db.get('SELECT 1 FROM opponents WHERE format=? AND active=1', format)) rebuildPool(this.db, format);
+    const config: LabConfig = { ...LAB_DEFAULTS, ...cfg, seed: Date.now() % 1e9, ...(tactics.length ? { tactics } : {}) };
+    const id = this.db.run("INSERT INTO runs(team_id,format,state,config,created,updated) VALUES(?,?,'running',?,?,?)", teamId, format, JSON.stringify({ config, original: team, constraints: c, ...(openParts(f, team, c) ? { draft: team } : {}) }), Date.now(), Date.now());
+    const lab = new Lab(this.db, this.e, id, format, team, c, config);
     this.wire(lab, teamId);
     try { lab.init(); } catch (err) { this.db.run('DELETE FROM runs WHERE id=?', id); this.db.run('DELETE FROM candidates WHERE run_id=?', id); throw err; }
     this.lab = lab;
@@ -80,7 +109,7 @@ export class Runs {
     const r = this.db.get('SELECT * FROM runs WHERE id=?', id);
     if (!r) throw new Error(tx`Run not found.`);
     const j = JSON.parse(r.config);
-    const lab = new Lab(this.db, this.e, id, r.format, j.original, j.constraints, { ...LAB_DEFAULTS, ...j.config });
+    const lab = new Lab(this.db, this.e, id, r.format, j.draft ?? j.original, j.constraints, { ...LAB_DEFAULTS, ...j.config });
     this.wire(lab, r.team_id);
     if (r.checkpoint) lab.restore(r.checkpoint); else lab.init();
     return lab;

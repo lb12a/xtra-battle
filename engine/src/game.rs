@@ -2,11 +2,13 @@
 
 use crate::net::{ActSample, Sample};
 use crate::search::{Agent, Belief, Decision, Kind, Plan, Preview, believed_preview, preview, sample_position};
+use crate::search::best_plan;
+use crate::tactic::{self, Run, Tactic};
 use pikapro::event::DamageSource;
 use pikapro::state::SideId;
 use pikapro::{Battle, BattleEvent, BattleOptions, BattleRng, Choice, Format, Request, Seed, Team};
 use pikapro_data::MoveId;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Battles longer than this are reported as unfinished, never as a result.
 pub const TURN_CAP: u16 = 120;
@@ -34,6 +36,8 @@ pub struct Outcome {
     /// [faster, slower] counts of side 0's Pokémon against side 1's.
     pub speed: [[[u16; 2]; 6]; 6],
     pub survived: [u8; 2],
+    /// By side: tactics in force, tactics that were played, and their steps.
+    pub tactics: [(u32, u32, Vec<u32>); 2],
 }
 
 #[derive(Default)]
@@ -59,6 +63,23 @@ pub struct Setup<'a> {
     /// Preview solutions computed beforehand (`previews`), by side.
     pub previews: [Option<Arc<Preview>>; 2],
     pub showdown_seed: Option<Seed>,
+    pub tactics: [&'a Playbook; 2],
+}
+
+/// A side's tactics, with the lead each one leads to in this pairing. The
+/// opponent never sees them.
+#[derive(Default)]
+pub struct Playbook {
+    pub list: Arc<Vec<Tactic>>,
+    /// Best fitting plan and what it gives away, worked out once per seat, so
+    /// the answer never depends on which game happened to ask first.
+    pub leads: Vec<[OnceLock<Option<(Plan, f32)>>; 2]>,
+}
+
+impl Playbook {
+    pub fn new(list: Arc<Vec<Tactic>>) -> Playbook {
+        Playbook { leads: list.iter().map(|_| Default::default()).collect(), list }
+    }
 }
 
 pub enum Observer<'a> {
@@ -108,7 +129,7 @@ pub fn finish(mut b: Battle, agents: [&Agent<'_>; 2], mut beliefs: [Belief; 2], 
                 return None;
             }
             beliefs[i].observe(&b, side);
-            Some(forced[i].unwrap_or_else(|| agents[i].choose(&b, side, &beliefs[i], &mut rngs[i], false).choice))
+            Some(forced[i].unwrap_or_else(|| agents[i].choose(&b, side, &beliefs[i], &mut rngs[i], false, None).choice))
         });
         for side in SideId::BOTH {
             if let Some(c) = ch[side.index()]
@@ -129,6 +150,16 @@ pub fn play(s: &Setup<'_>, mut obs: Observer<'_>) -> Result<Outcome, String> {
     let mut rngs = [1u64, 2].map(|k| BattleRng::new(Seed::fast(s.seed.wrapping_mul(0x9E37_79B9).wrapping_add(k * 0x1_0000_0001))));
     let keep = !matches!(obs, Observer::None);
     let mut beliefs: [Option<Belief>; 2] = [None, None];
+    let mut runs: [Run; 2] = Default::default();
+    let mut lead = [None; 2];
+    for side in SideId::BOTH {
+        let (i, ts) = (side.index(), &s.tactics[side.index()].list);
+        if !ts.is_empty() && matches!(s.agents[i].kind, Kind::Search(_)) {
+            let (l, on) = tactic::draw(ts, &b.state().side(side.foe()).team, s.seed);
+            (lead[i], runs[i]) = (l, Run::new(ts, on));
+        }
+    }
+    let mut trng = BattleRng::new(Seed::fast(s.seed ^ 0x7AC7));
     if let Request::TeamPreview { .. } = b.request(SideId::P1) {
         let mut chosen = [None; 2];
         for side in SideId::BOTH {
@@ -137,7 +168,19 @@ pub fn play(s: &Setup<'_>, mut obs: Observer<'_>) -> Result<Outcome, String> {
             if matches!(s.agents[i].kind, Kind::Search(_)) {
                 belief.preview = s.previews[i].clone().or_else(|| solve_preview(s.agents[i], &pb, side));
             }
-            let plan = s.plans[i].unwrap_or_else(|| s.agents[i].pick_plan(belief.preview.as_deref(), &b, side, &mut rngs[i]));
+            let mut plan = s.plans[i].unwrap_or_else(|| s.agents[i].pick_plan(belief.preview.as_deref(), &b, side, &mut rngs[i]));
+            if let (None, Some(t), Some(pv)) = (s.plans[i], lead[i], belief.preview.as_deref()) {
+                let book = s.tactics[i];
+                let own = || best_plan(s.agents[i], &pb, side, pv, &book.list[t].plans(&b.state().side(side).team, s.format));
+                match book.leads[t][i].get_or_init(own) {
+                    Some((p, cost)) if book.list[t].margin.is_none_or(|m| *cost <= m) => {
+                        plan = *p;
+                        runs[i].used |= 1 << t;
+                    }
+                    // This team can't open that way, or it costs too much.
+                    _ => runs[i].on &= !(1 << t),
+                }
+            }
             chosen[i] = Some(plan);
             beliefs[i] = Some(belief);
         }
@@ -221,7 +264,15 @@ pub fn play(s: &Setup<'_>, mut obs: Observer<'_>) -> Result<Outcome, String> {
             if b.legal_actions(side).is_waiting() {
                 continue;
             }
-            ds[i] = Some(s.agents[i].choose(&b, side, belief, &mut rngs[i], keep));
+            let guide = if runs[i].on != 0 {
+                let w = belief.sample(&b, side, &mut trng);
+                runs[i].guide(&s.tactics[i].list, s.agents[i].t, &b, w.state(), side, &belief.tmpl, &mut trng)
+            } else {
+                None
+            };
+            let d = s.agents[i].choose(&b, side, belief, &mut rngs[i], keep, guide.as_ref());
+            runs[i].played(&d.by, b.turn());
+            ds[i] = Some(d);
         }
         let request = SideId::BOTH.map(|x| match b.request(x) {
             Request::Move => "move",
@@ -262,6 +313,7 @@ pub fn play(s: &Setup<'_>, mut obs: Observer<'_>) -> Result<Outcome, String> {
         drain(&mut b, &mut out, &mut obs);
     }
     out.turns = b.turn();
+    out.tactics = runs.map(|r| (r.on, r.used, r.steps));
     if let Some(r) = b.result() {
         out.finished = true;
         out.winner = r.winner.map(|w| w.index() as u8);

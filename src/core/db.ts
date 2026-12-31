@@ -40,7 +40,8 @@ CREATE TABLE plans(key TEXT PRIMARY KEY, format TEXT NOT NULL, data TEXT NOT NUL
 CREATE TABLE replays(id INTEGER PRIMARY KEY, format TEXT NOT NULL, name TEXT NOT NULL, log BLOB NOT NULL, summary TEXT NOT NULL, created INTEGER NOT NULL);
 CREATE TABLE checks(id INTEGER PRIMARY KEY, format TEXT NOT NULL, battles INTEGER NOT NULL, identical INTEGER NOT NULL, failed INTEGER NOT NULL, data TEXT NOT NULL, created INTEGER NOT NULL);
 `,
-RENAME_SQL];
+RENAME_SQL,
+`ALTER TABLE teams ADD COLUMN tactics TEXT NOT NULL DEFAULT '[]';`];
 
 export class Store {
   readonly db: DatabaseSync;

@@ -19,7 +19,7 @@ function canonical(f: FormatData, raw: any): PSet {
     item: f.dex.items.get(raw.item).exists ? f.dex.items.get(raw.item).name : isMega && sp.requiredItem ? sp.requiredItem : raw.item ?? '',
     ability: isMega && !Object.values(base.abilities).includes(ability.name) ? (base.abilities[0] as string) : ability.exists ? ability.name : raw.ability ?? '',
     moves: (raw.moves ?? []).map((m: string) => { const x = f.dex.moves.get(m); return x.exists ? x.name : m; }).filter(Boolean).slice(0, 4),
-    nature: nature.exists ? nature.name : 'Serious',
+    nature: nature.exists ? nature.name : '',
     points, level: f.profile.level,
     ...(raw.name && toID(raw.name) !== toID(base.name) && toID(raw.name) !== toID(base.baseSpecies) && toID(raw.name) !== toID(sp.name) ? { name: String(raw.name).slice(0, 18) } : {}),
     ...(raw.gender ? { gender: raw.gender } : {}),
@@ -28,6 +28,8 @@ function canonical(f: FormatData, raw: any): PSet {
   };
 }
 
+/** `problems`: what the format forbids about the text as it stands. A team
+ *  with open parts has some; `problemsIn` looks at the entries only. */
 export interface ImportResult { team: Team; problems: string[] }
 
 export function importTeam(text: string, formatId: string): ImportResult {
@@ -55,7 +57,7 @@ export function exportTeam(team: Team, formatId: string): string {
   return team.map((s) => {
     const head = `${s.name ? `${s.name} (${s.species})` : s.species}${s.gender && s.gender !== 'N' ? ` (${s.gender})` : ''}${s.item ? ` @ ${s.item}` : ''}`;
     const ev = STATS.filter((k) => s.points[k]).map((k) => `${s.points[k]} ${short[k]}`).join(' / ');
-    return [head, `Ability: ${s.ability}`, `Level: ${f.profile.level}`, ...(s.tera ? [`Tera Type: ${s.tera}`] : []), ...(ev ? [`EVs: ${ev}`] : []), `${s.nature} Nature`, ...s.moves.map((m) => `- ${m}`)].join('\n');
+    return [head, ...(s.ability ? [`Ability: ${s.ability}`] : []), `Level: ${f.profile.level}`, ...(s.tera ? [`Tera Type: ${s.tera}`] : []), ...(ev ? [`EVs: ${ev}`] : []), ...(s.nature ? [`${s.nature} Nature`] : []), ...s.moves.map((m) => `- ${m}`)].join('\n');
   }).join('\n\n') + '\n';
 }
 

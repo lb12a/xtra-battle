@@ -265,7 +265,7 @@ export async function updateReplays(db: Store, format: string, tick?: Tick): Pro
           try {
             const team = importTeam(s.team[p], format).team;
             const key = sheetKey(team);
-            for (const m of team) { delete m.name; if (pointsUsed(m.points) < f.profile.totalPoints * 0.5) m.points = guessPoints(f, prior, m, key); }
+            for (const m of team) { delete m.name; m.nature ||= 'Serious'; if (pointsUsed(m.points) < f.profile.totalPoints * 0.5) m.points = guessPoints(f, prior, m, key); }
             if (f.validate(team).length) continue;
             // One row per team, not per game of it.
             const ref = `replay:${teamHash(team)}`;

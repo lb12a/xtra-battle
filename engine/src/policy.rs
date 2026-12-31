@@ -337,11 +337,15 @@ fn pair_term(x: &SlotCand, y: &SlotCand) -> f32 {
     t
 }
 
-/// The `keep` best joint choices by prior score, best first.
-pub fn joint_cands(cx: &Ctx<'_>, w: &[f32; N_ACT], side: SideId, legal: &LegalActions, force: bool, keep: usize, slots: &mut [Vec<SlotCand>; 2]) -> Vec<Joint> {
+/// The `keep` best joint choices by prior score, best first. `only` limits the
+/// actions of a slot to a list.
+pub fn joint_cands(cx: &Ctx<'_>, w: &[f32; N_ACT], side: SideId, legal: &LegalActions, force: bool, keep: usize, slots: &mut [Vec<SlotCand>; 2], only: Option<&[Option<Vec<SlotAction>>; 2]>) -> Vec<Joint> {
     let active = if cx.doubles { 2 } else { 1 };
     for k in 0..active {
         slot_cands(cx, w, side, legal, k, force, &mut slots[k]);
+        if let Some(l) = only.and_then(|o| o[k].as_ref()) {
+            slots[k].retain(|c| l.contains(&c.act));
+        }
         slots[k].sort_unstable_by(|p, q| q.score.total_cmp(&p.score));
     }
     if active == 1 {
@@ -403,7 +407,7 @@ pub fn quick_choice(t: &crate::info::Tables, w: &[f32; N_ACT], b: &Battle, side:
     let force = matches!(legal.request(), Request::ForceSwitch { .. });
     let cx = Ctx::new(t, b.format(), b.state());
     let mut slots = [Vec::with_capacity(24), Vec::with_capacity(24)];
-    let js = joint_cands(&cx, w, side, legal, force, if temp > 0.0 { 6 } else { 1 }, &mut slots);
+    let js = joint_cands(&cx, w, side, legal, force, if temp > 0.0 { 6 } else { 1 }, &mut slots, None);
     match js.get(sample_softmax(&js, temp, rng)) {
         Some(j) => j.choice,
         None => legal.sample(rng),

@@ -23,6 +23,7 @@ export function Count({ v, f = (x) => nf(Math.round(x)), ms = 950 }: { v: number
 const TELL: Record<string, string> = {
   'Preparing': 'Loading opponents and the learned model.',
   'Measuring the original team': 'Your team plays every training opponent. All later results are compared with this.',
+  'Completing your team': 'The lab plays different ways to fill your open spots and keeps the strongest.',
   'Designing variants': 'Six islands change the strongest teams, each with its own idea.',
   'Quick test': 'Every new team plays a few battles. The weaker half drops out.',
   'Comparison': 'The remaining teams play on, all against the same opponents.',

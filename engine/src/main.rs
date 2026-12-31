@@ -10,8 +10,9 @@ mod net;
 mod policy;
 mod pool;
 mod search;
+mod tactic;
 
-use game::{Observer, Outcome, Record, Setup, Step};
+use game::{Observer, Outcome, Playbook, Record, Setup, Step};
 use net::{ActSample, Model, Sample};
 use pikapro::state::SideId;
 use pikapro::{Battle, Choice, Format, Seed, SlotAction, Target, Team};
@@ -109,6 +110,9 @@ struct Tally {
     alive: [u32; 6],
     speed: [[[u32; 2]; 6]; 6],
     lost_seeds: Vec<u32>,
+    /// By tactic: games in force, then wins, losses and ties of the games in
+    /// which it was played, and in how many of them each step came up.
+    tactics: Vec<([u32; 4], Vec<u32>)>,
 }
 
 fn hash64(v: &impl Hash) -> u64 {
@@ -129,6 +133,8 @@ struct Matchup {
     plan: Option<Plan>,
     foe_plan: Option<Plan>,
     previews: OnceLock<Result<[Option<Arc<Preview>>; 2], String>>,
+    /// The tactics of side `a`; `b` never has any.
+    book: Playbook,
     tally: Mutex<Tally>,
 }
 
@@ -150,6 +156,7 @@ struct EvalJob {
     total: u32,
     agents: [(Kind, Arc<Model>); 2],
     tables: Arc<info::Tables>,
+    empty: Playbook,
     next: AtomicUsize,
     done: AtomicUsize,
     cancelled: AtomicBool,
@@ -191,6 +198,7 @@ impl EvalJob {
             plans: pick([m.plan, m.foe_plan]),
             previews: if swap { [pv[1].clone(), pv[0].clone()] } else { pv.clone() },
             showdown_seed: None,
+            tactics: if swap { [&self.empty, &m.book] } else { [&m.book, &self.empty] },
         };
         game::play(&s, Observer::None).map(|o| (o, swap))
     }
@@ -202,6 +210,9 @@ impl EvalJob {
             .map(|m| {
                 let t = m.tally.lock().unwrap();
                 let mut o = json!({"a": m.a, "b": m.b, "w": t.w, "l": t.l, "t": t.t, "unfinished": t.unfinished, "errors": t.errors, "turns": t.turns});
+                if !m.book.list.is_empty() {
+                    o["tactics"] = t.tactics.iter().map(|(g, st)| json!([g[0], g[1], g[2], g[3], st])).collect::<Vec<_>>().into();
+                }
                 if self.detail {
                     let ids = |mask: u8| (0..6).filter(|x| mask >> x & 1 == 1).collect::<Vec<u8>>();
                     let plans = |h: &HashMap<(u8, u8), [u32; 2]>| h.iter().map(|((l, all), g)| json!([ids(*l), ids(all & !l), g[0], g[1]])).collect::<Vec<_>>();
@@ -270,6 +281,25 @@ fn tally(t: &mut Tally, o: &Outcome, swap: bool, k: u32, detail: bool) {
         None => t.t += 1,
     }
     t.turns += o.turns as u64;
+    let (on, used, steps) = &o.tactics[me];
+    if t.tactics.len() < steps.len() {
+        t.tactics.resize(steps.len(), Default::default());
+    }
+    for (i, st) in steps.iter().enumerate() {
+        let (g, n) = &mut t.tactics[i];
+        g[0] += (on >> i & 1).max(used >> i & 1);
+        if used >> i & 1 == 1 {
+            g[match won {
+                Some(true) => 1,
+                Some(false) => 2,
+                None => 3,
+            }] += 1;
+            n.resize(tactic::MAX_STEPS, 0);
+            for (k, c) in n.iter_mut().enumerate() {
+                *c += st >> k & 1;
+            }
+        }
+    }
     if !detail {
         return;
     }
@@ -329,6 +359,7 @@ fn eval_job(sh: &Shared, v: &Value) -> Result<Option<EvalJob>, String> {
     for (i, t) in teams.iter().enumerate() {
         t.validate(&format).map_err(|e| format!("team {i}: {e}"))?;
     }
+    let list = Arc::new(tactic::read(&v["tactics"], &format)?);
     let mut total = 0;
     let mut matchups: Vec<Matchup> = vec![];
     for m in v["matchups"].as_array().ok_or("matchups missing")? {
@@ -341,7 +372,7 @@ fn eval_job(sh: &Shared, v: &Value) -> Result<Option<EvalJob>, String> {
             continue;
         }
         total += n;
-        matchups.push(Matchup { a, b, n, seed: g("seed"), plan: plan_of(&m["planA"], &format), foe_plan: plan_of(&m["planB"], &format), previews: OnceLock::new(), tally: Mutex::default() });
+        matchups.push(Matchup { a, b, n, seed: g("seed"), plan: plan_of(&m["planA"], &format), foe_plan: plan_of(&m["planB"], &format), previews: OnceLock::new(), book: Playbook::new(list.clone()), tally: Mutex::default() });
     }
     let ag = v["agents"].as_array().ok_or("agents missing")?;
     let agents = [sh.agent(ag.first().unwrap_or(&Value::Null))?, sh.agent(ag.get(1).or(ag.first()).unwrap_or(&Value::Null))?];
@@ -365,6 +396,7 @@ fn eval_job(sh: &Shared, v: &Value) -> Result<Option<EvalJob>, String> {
         order,
         total,
         agents,
+        empty: Playbook::default(),
         next: AtomicUsize::new(0),
         done: AtomicUsize::new(0),
         cancelled: AtomicBool::new(false),
@@ -468,7 +500,8 @@ impl Job for TrainJob {
             let teams = [&self.teams[x], &self.teams[y]];
             let previews = self.previews[group].get_or_init(|| game::previews(&self.format, teams, [&a, &a]).unwrap_or_default()).clone();
             let plans = if k % 4 == 0 { [plan(&mut r, teams[0]), plan(&mut r, teams[1])] } else { [None, None] };
-            let s = Setup { format: &self.format, teams, agents: [&a, &a], seed: self.seed.wrapping_add(k as u64), plans, previews, showdown_seed: None };
+            let none = Playbook::default();
+            let s = Setup { format: &self.format, teams, agents: [&a, &a], seed: self.seed.wrapping_add(k as u64), plans, previews, showdown_seed: None, tactics: [&none, &none] };
             let o = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| game::play(&s, Observer::Record(&mut rec))));
             if matches!(&o, Ok(Ok(o)) if o.finished) {
                 let mut g = self.rec.lock().unwrap();
@@ -580,7 +613,8 @@ fn analyze(sh: &Shared, v: &Value) -> Result<Value, String> {
         pl.swap(0, 1);
     }
     let teams = if swap { [&tb, &ta] } else { [&ta, &tb] };
-    let s = Setup { format: &f, teams, agents: [&ag, &ag], seed: v["seed"].as_u64().unwrap_or(0).wrapping_add(k), plans: pl, previews: pv, showdown_seed: None };
+    let (book, none) = (Playbook::new(Arc::new(tactic::read(&v["tactics"], &f)?)), Playbook::default());
+    let s = Setup { format: &f, teams, agents: [&ag, &ag], seed: v["seed"].as_u64().unwrap_or(0).wrapping_add(k), plans: pl, previews: pv, showdown_seed: None, tactics: if swap { [&none, &book] } else { [&book, &none] } };
     let mut steps: Vec<Step> = vec![];
     let mut events = vec![];
     let o = game::play(&s, Observer::Steps(&mut |x| steps.push(x), &mut events))?;
@@ -640,7 +674,7 @@ fn analyze(sh: &Shared, v: &Value) -> Result<Value, String> {
                 st.decisions[x.index()].as_ref().map_or(Value::Null, |d| {
                     let mut o: Vec<_> = d.own.iter().collect();
                     o.sort_by(|p, q| q.1.total_cmp(&p.1));
-                    json!({"action": describe(&st.before, x, &d.choice), "options": o.iter().take(4).map(|z| json!({"action": describe(&st.before, x, &z.0), "p": z.1, "v": z.2})).collect::<Vec<_>>()})
+                    json!({"action": describe(&st.before, x, &d.choice), "by": d.by, "options": o.iter().take(4).map(|z| json!({"action": describe(&st.before, x, &z.0), "p": z.1, "v": z.2})).collect::<Vec<_>>()})
                 })
             };
             let b = board(&st.before);
@@ -648,7 +682,7 @@ fn analyze(sh: &Shared, v: &Value) -> Result<Value, String> {
         })
         .collect();
     let log = Renderer::new(&f, Perspective::Omniscient).log(&events);
-    Ok(json!({"steps": js, "critical": critical, "winner": o.winner.map(|w| if w as usize == me.index() { "me" } else { "foe" }), "turns": o.turns, "mySide": me.index(), "log": log,
+    Ok(json!({"tactics": o.tactics[me.index()].1, "steps": js, "critical": critical, "winner": o.winner.map(|w| if w as usize == me.index() { "me" } else { "foe" }), "turns": o.turns, "mySide": me.index(), "log": log,
         "plans": [o.plans[me.index()].map(|p| p.ids().to_vec()), o.plans[me.foe().index()].map(|p| p.ids().to_vec())]}))
 }
 
@@ -680,7 +714,7 @@ fn opening(sh: &Shared, v: &Value) -> Result<Value, String> {
         let mut r = pikapro::BattleRng::new(Seed::fast(0xAB + k));
         for s in SideId::BOTH {
             bel[s.index()].observe(&b, s);
-            let d = ag.choose(&b, s, &bel[s.index()], &mut r, true);
+            let d = ag.choose(&b, s, &bel[s.index()], &mut r, true, None);
             if s == SideId::P1 {
                 value += d.value.unwrap_or(0.5);
                 cnt += 1.0;
@@ -712,7 +746,8 @@ fn trace(sh: &Shared, v: &Value) -> Result<Value, String> {
     let ag = Agent { kind, model: &model, t: &t };
     let sd: Vec<u16> = v["psSeed"].as_array().ok_or("psSeed missing")?.iter().filter_map(|x| x.as_u64().map(|x| x as u16)).collect();
     let sd: [u16; 4] = sd.try_into().map_err(|_| "psSeed needs four numbers")?;
-    let s = Setup { format: &f, teams: [&teams[0], &teams[1]], agents: [&ag, &ag], seed: v["seed"].as_u64().unwrap_or(1), plans: [None, None], previews: [None, None], showdown_seed: Some(Seed::ShowdownGen5(sd)) };
+    let (book, none) = (Playbook::new(Arc::new(tactic::read(&v["tactics"], &f)?)), Playbook::default());
+    let s = Setup { format: &f, teams: [&teams[0], &teams[1]], agents: [&ag, &ag], seed: v["seed"].as_u64().unwrap_or(1), plans: [None, None], previews: [None, None], showdown_seed: Some(Seed::ShowdownGen5(sd)), tactics: [&book, &none] };
     let mut inputs: Vec<Value> = vec![];
     let mut events = vec![];
     let n = f.active_per_side();
@@ -767,6 +802,11 @@ fn handle(sh: &Arc<Shared>, pool: &Arc<Pool>, v: Value) -> Result<(), String> {
                 let r: Vec<Vec<String>> = sh["teams"].as_array().ok_or("teams missing")?.iter().map(|t| validate(&f, t.as_str().unwrap_or(""))).collect();
                 Ok(json!({"problems": r}))
             }));
+        }
+        "tactics" => {
+            let f = format_of(&v)?;
+            let bad = v["tactics"].as_array().into_iter().flatten().map(|t| tactic::read(&json!([t]), &f).err()).collect::<Vec<_>>();
+            emit(&json!({"id": id, "ok": true, "problems": bad}));
         }
         "eval" => match eval_job(sh, &v)? {
             Some(j) => pool.push(Arc::new(j)),

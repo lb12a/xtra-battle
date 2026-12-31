@@ -43,6 +43,12 @@ Measured on 2026-12-29 with the shipped network, win rate of the first against t
 * Hidden information: the AI knows species, moves, items and abilities (open team sheets) but guesses Stat Points and the unseen bench (`Belief`). Known gap: it sees through Illusion.
 * `net.rs` is a small value network trained on the CPU from self-play. A new network replaces the old one only if it wins a league match with statistical confidence (`src/opt/trainer.ts`).
 
+### The user's tactics (engine/src/tactic.rs, src/core/tactics.ts)
+
+A tactic belongs to a team: how often it is in force, against whom, a lead and back line, and steps made of conditions and actions. It never plays by itself. It narrows the choices of the search to those that fit, so every action stays legal and open details stay with the AI. "Into its own partner" only counts moves that can reach the partner. Only the search levels follow tactics; every team run uses those. With a margin the AI may decline when its own estimate says the tactic costs more than that. Conditions read the same believed state as the search, never hidden facts. Whether a tactic is in force comes from its own seeded stream, so games without tactics are unchanged. Only the user's team has tactics; the opponent's AI does not know about them. The engine reports how often each tactic and step came up.
+
+The comparison on the tactics page plays the same games with and without the tactic against *training* opponents (`src/report/tactics.ts`). The holdout group stays out because the user tunes with these numbers.
+
 ## Laboratory (src/opt/lab.ts)
 
 Opponents are split into three groups that never mix. Teams sharing five of six Pokémon stay in one group, and a group, once given, is kept.
@@ -50,6 +56,10 @@ Opponents are split into three groups that never mix. Teams sharing five of six 
 1. **Train (about half).** Six islands propose changes. A Bayesian linear model predicts which are promising, bandits learn which kinds of change pay off, and racing gives many variants few games and few variants many games. Where fewer than 150 opponents are known, finalists play all of them. All comparisons use the same opponents and seeds (common random numbers).
 2. **Select (about a third).** The best candidate is first re-measured with fresh games. Then it must beat the current best on opponents it was never optimised against: two looks, after 24 and 72 games per opponent, at one shared error level.
 3. **Holdout (about a sixth).** After each promotion the stronger `search` AI plays the original, the new and the previous team. A clear loss undoes the promotion. The win rate in the app comes from here.
+
+**Unfinished teams.** A team may have empty slots and empty fields (`src/core/draft.ts`). `problemsIn` reports only rules broken by what was entered. Before a run, `src/opt/fill.ts` proposes up to 48 legal completions from teams and sets that were really played plus some surprises, a race picks one, and that one gets fresh games and becomes the original team of the run. What was entered stays locked unless the user turns that off. No unfinished team is ever simulated.
+
+**Nothing twice.** Inside a run no team is proposed again, and near copies of a team that lost (same set, a few stat points apart) are skipped. A new run reads the results of earlier runs in the format. They warm up the team model. Teams measured under the same conditions (network, AI level, tactics, opponents) are not played again, apart from the eight strongest that fit the locks, which are measured afresh as candidates. Results from other conditions only rule a team out when it was clearly worse.
 
 Losses are analysed into named causes (`failures`), and the repair island answers them. Every 18 generations the lab breeds opponents against the current best. When progress stops, the search gets bolder, an island gets foreign teams, then islands mix, then beliefs are partly forgotten and new seeds begin.
 

@@ -45,11 +45,12 @@ You need about 1 GB of free disk space, 8 GB of memory and an internet connectio
 
 ## How to use it
 
-1. **Import a team.** *Teams > Import*: paste text from Showdown or a pokepast.es link. Fewer than six Pokémon is fine, the rest is filled in.
+1. **Import a team.** *Teams > Import*: paste text from Showdown or a pokepast.es link. The team may be unfinished: leave Pokémon, items, moves, natures or points on “None” and the lab fills them in.
 2. **Lock what must stay.** *Teams > Locks*: click anything the lab must never change, down to a single move.
-3. **Start a run.** *Lab > New run*. The ring shows the steps of a round, and every dot in the race is a new team compared with your best one.
-4. **Take the result.** Each proven improvement becomes a new version under *Teams*. Your current team only changes when you say so.
-5. **Prepare a matchup.** *Opponents > Matchup plans*: paste an opposing team and get leads, back line and turn-one answers from played battles.
+3. **Teach it your tactics (optional).** *Teams > Tactics*: save leads and plays, in general or against certain opponents. “Turn 1 Tailwind, turn 2 both attack”, “if this one is out, switch”, “hit my own partner”. You choose how often the AI plays them and can compare the win rate with and without.
+4. **Start a run.** *Lab > New run*. The ring shows the steps of a round, and every dot in the race is a new team compared with your best one.
+5. **Take the result.** Each proven improvement becomes a new version under *Teams*. Your current team only changes when you say so.
+6. **Prepare a matchup.** *Opponents > Matchup plans*: paste an opposing team and get leads, back line and turn-one answers from played battles.
 
 You can close the window at any time. A running lab keeps working in the background, a paused run continues exactly where it stopped. *Settings* has a quiet mode, a dark and a light theme, and German as second language.
 
@@ -60,6 +61,7 @@ Also included: damage calculator, stat point finder, usage statistics, opponent 
 * **Six islands** search at the same time, from small tweaks to rebuilds with three new Pokémon. They learn which kinds of change pay off.
 * **Racing:** every new team plays a few battles, the weak ones drop out, the good ones play on. All of them face the same opponents with the same dice.
 * **Three groups of opponents that never mix:** one steers the search, one confirms a new best team, one only measures the result you see.
+* **Old work is not repeated.** Earlier runs are remembered. Teams that were already played under the same conditions are skipped; only the strongest are measured again as candidates.
 * **Losses are studied.** The lab names the attacks that cost battles and tries targeted fixes. It also breeds counter teams against your best team.
 * **When it gets stuck** the search gets bolder and brings in ideas from outside.
 

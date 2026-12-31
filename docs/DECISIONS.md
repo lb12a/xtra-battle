@@ -41,3 +41,11 @@ The gain is smaller when both sides play badly. Other teams and other runs will 
 **14. Portable engine build.** Released engines use `x86-64-v2`, not the CPU of the build machine, so they start on any PC of the last fifteen years. `npm run setup` on Windows with the GNU toolchain still builds for the local CPU.
 
 **15. Unsigned installers.** Certificates cost money every year and the project has no income. The README explains the warnings, releases carry checksums, and the build is public.
+
+**16. Tactics limit the search, they do not replace it.** Scripts that pick a move directly would break as soon as a move is missing, disabled or aimed at an empty slot. Filtering the legal choices cannot. With no tactics the engine plays exactly as before: 1,680 games at three AI levels on 60 pairings gave identical results in the old and new version.
+
+**17. Tactics apply to every variant, not only to the best team.** Otherwise a variant would be compared with a team that plays differently. A variant that lacks a Pokémon or move for a tactic simply cannot play it, which is why its parts are locked by default.
+
+**18. A completed team is the baseline.** An unfinished team has no win rate. The lab says so and compares with the completion it chose. That completion is the best of many, so its first result is too good by selection. It is measured again before anything is compared with it.
+
+**19. Remember, but measure the strongest again.** In four tests with pairs of short runs, the second run replayed 35 to 68 teams of the first without memory. With the final rule (two tests) it was the original team and the eight strongest. Old results are never shown as results of the new run.

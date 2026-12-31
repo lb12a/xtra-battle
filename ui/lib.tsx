@@ -113,10 +113,15 @@ export const Names = ({ list, dex }: { list: string[]; dex?: Dex | null }) => <s
 export function Mon({ s, dex, fresh, children }: C & { s: any; dex: Dex | null; fresh?: boolean }) {
   const i = dex?.by.get(s.species), max = dex?.profile.maxPerStat ?? 32;
   return <article class={`mon ${fresh ? 'new' : ''}`} style={`--t:${typeColor(i?.types[0])};--t2:${typeColor(i?.types[1] ?? i?.types[0])}`}><header><h3>{s.species}</h3><span class="row" style="gap:4px 14px">{i?.types.map((t: string) => <Type key={t} t={t} />)}{fresh && <span class="fresh">{tx`New on the team`}</span>}</span></header>
-    <span class="small dim">{[s.item || tx`No item`, s.ability, s.nature].filter(Boolean).join(', ')}</span><ul>{s.moves.map((m: string) => <li key={m}>{m}</li>)}</ul>
+    <span class="small dim">{[s.item || tx`No item`, s.ability || tx`No ability`, s.nature || tx`No nature`].join(', ')}</span><ul>{[...s.moves, ...Array(Math.max(0, Math.min(4, i?.moves.length ?? 4) - s.moves.length)).fill('')].map((m: string, k) => <li key={k} class={m ? '' : 'none'}>{m || tx`None`}</li>)}</ul>
     <div class="sp">{KEYS.map((k, n) => <div key={k}><span>{STAT[n]}</span><b>{s.points[k]}</b><i style={`--w:${(100 * s.points[k]) / max}%`} /></div>)}</div>{children}</article>;
 }
-export const TeamView = ({ team, dex, base }: { team: any[]; dex: Dex | null; base?: any[] }) => <div class="grid g3">{team.map((s, i) => <Mon key={i} s={s} dex={dex} fresh={!!base && !base.some((b) => b.species === s.species)} />)}</div>;
+/** Open spots are shown as such and are not an error. */
+export const TeamView = ({ team, dex, base }: { team: any[]; dex: Dex | null; base?: any[] }) => <div class="grid g3">{team.map((s, i) => <Mon key={i} s={s} dex={dex} fresh={!!base && !base.some((b) => b.species === s.species)} />)}{Array.from({ length: Math.max(0, (dex?.profile.teamSize ?? team.length) - team.length) }, (_, i) => <article key={`o${i}`} class="mon open"><h3>{tx`None`}</h3><span class="small dim">{tx`Open spot`}</span></article>)}</div>;
+const PART: Record<string, string> = { item: 'Item', ability: tx`Ability`, moves: tx`Moves`, nature: tx`Nature`, points: tx`Points` };
+export const openText = (o: any): string => [o.slots === 1 ? tx`1 Pokémon` : o.slots ? tx`${o.slots} Pokémon` : '', ...o.sets.map((s: any) => `${s.species} (${s.parts.map((p: string) => PART[p]).join(', ')})`)].filter(Boolean).join(', ');
+/** What the lab will fill in. */
+export const Open = ({ o }: { o: any }) => (o ? <p class="note"><b>{tx`Still open:`}</b> {openText(o)}. {tx`The lab fills this in when you start a run.`}</p> : null);
 
 /** Choose a saved team or paste one. */
 export function TeamPick({ label, value, set }: { label: string; value: any[] | null; set: (t: any[] | null, name: string) => void }) {
@@ -127,11 +132,11 @@ export function TeamPick({ label, value, set }: { label: string; value: any[] | 
     set(null, ''); setErr('');
     if (!text.trim()) return;
     let off = false;
-    const h = setTimeout(() => api('teams.parse', { text }).then((r) => { if (off) return; if (r.problems.length) setErr(r.problems[0]); else set(r.team, tx`Pasted team`); }).catch((e) => { if (!off) setErr(e.message); }), 500);
+    const h = setTimeout(() => api('teams.parse', { text }).then((r) => { if (off) return; if (r.problems.length) setErr(r.problems[0]); else if (r.open) setErr(tx`Still open: ${openText(r.open)}`); else set(r.team, tx`Pasted team`); }).catch((e) => { if (!off) setErr(e.message); }), 500);
     return () => { off = true; clearTimeout(h); };
   }, [mode, text]);
-  return <Panel title={label}><div class="row"><select aria-label={label} value={mode} onChange={(e) => { const v = e.currentTarget.value; setMode(v); const t = data?.find((x) => String(x.id) === v); set(t ? t.team : null, t?.name ?? ''); }}><option value="">{tx`Choose a team`}</option>{data?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}<option value="text">{tx`Paste a team`}</option></select></div>
-    {mode === 'text' && <div class="col"><textarea rows={7} value={text} onInput={(e) => setText(e.currentTarget.value)} aria-label={tx`${label}: team text`} placeholder={tx`Showdown text, JSON or pokepast.es link`} /><Err text={err} /></div>}
+  return <Panel title={label}><div class="row"><select aria-label={label} value={mode} onChange={(e) => { const v = e.currentTarget.value; setMode(v); const t = data?.find((x) => String(x.id) === v); setErr(t?.open ? tx`Still open: ${openText(t.open)}` : ''); set(t && !t.open ? t.team : null, t?.name ?? ''); }}><option value="">{tx`Choose a team`}</option>{data?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}<option value="text">{tx`Paste a team`}</option></select></div>
+    {mode === 'text' && <div class="col"><textarea rows={7} value={text} onInput={(e) => setText(e.currentTarget.value)} aria-label={tx`${label}: team text`} placeholder={tx`Showdown text, JSON or pokepast.es link`} /></div>}<Err text={err} />
     {value && <Names list={value.map((s) => s.species)} dex={dex} />}</Panel>;
 }
 export const copy = async (t: string, what = tx`Copied.`) => { try { await navigator.clipboard.writeText(t); toast(what); } catch { toast(tx`Copying is blocked here. Select the text by hand.`, true); } };

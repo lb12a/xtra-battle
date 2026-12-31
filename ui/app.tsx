@@ -6,12 +6,13 @@ import { api, connect, nf, pc, Toasts, toast, useLive, Page, Btn, go, Logo } fro
 import { Builder, Dashboard, Import, Locks, Optimize, TeamDetail, Teams } from './teams.tsx';
 import { History, Labor, Monitor } from './labor.tsx';
 import { Meta, Opponents, Plan, Portfolio, Scout } from './meta.tsx';
+import { Tactics } from './tactics.tsx';
 import { Calc, Formats, Replays, Settings, StatLab } from './tools.tsx';
 
 /** Section, icon, and its pages. The first page opens with the section. */
 const NAV: [string, any, [string, string][]][] = [
   [tx`Home`, House, [['dashboard', tx`Overview`]]],
-  ['Teams', Users, [['teams', tx`My teams`], ['bauen', tx`Team builder`], ['import', 'Import'], ['sperren', tx`Locks`], ['portfolio', tx`Compare teams`]]],
+  ['Teams', Users, [['teams', tx`My teams`], ['bauen', tx`Team builder`], ['import', 'Import'], ['sperren', tx`Locks`], ['taktik', tx`Tactics`], ['portfolio', tx`Compare teams`]]],
   [tx`Lab`, FlaskConical, [['labor', tx`Live`], ['optimieren', tx`New run`], ['experimente', tx`Past runs`], ['monitor', tx`Performance`]]],
   [tx`Opponents`, Swords, [['meta', 'Metagame'], ['gegner', tx`Opponent teams`], ['scout', 'Scout'], ['plan', tx`Matchup plans`]]],
   [tx`Tools`, Wrench, [['schaden', tx`Damage calculator`], ['punkte', tx`Stat points`], ['replay', 'Replays']]],
@@ -26,7 +27,7 @@ function App() {
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   const setTheme = (t: string) => { setT(t); void api('app.theme', { theme: t }); }, id = view || 'dashboard', key = `${id}/${arg ?? ''}/${info?.format ?? ''}`, run = L.lab?.state === 'running', here = id === 'team' ? 'teams' : id;
   const V: Record<string, () => any> = {
-    dashboard: () => <Dashboard />, teams: () => <Teams />, team: () => <TeamDetail id={n!} />, bauen: () => <Builder id={n} />, import: () => <Import />, sperren: () => <Locks id={n} />, optimieren: () => <Optimize id={n} />, labor: () => <Labor />, monitor: () => <Monitor />, experimente: () => <History id={n} />,
+    dashboard: () => <Dashboard />, teams: () => <Teams />, team: () => <TeamDetail id={n!} />, bauen: () => <Builder id={n} />, import: () => <Import />, sperren: () => <Locks id={n} />, taktik: () => <Tactics id={n} />, optimieren: () => <Optimize id={n} />, labor: () => <Labor />, monitor: () => <Monitor />, experimente: () => <History id={n} />,
     meta: () => <Meta />, gegner: () => <Opponents />, scout: () => <Scout />, plan: () => <Plan k={arg} />, portfolio: () => <Portfolio />, schaden: () => <Calc />, punkte: () => <StatLab />, replay: () => <Replays id={n} />, formate: () => <Formats onUse={load} />, einstellungen: () => <Settings theme={theme} setTheme={setTheme} info={info} />,
   };
   const now = NAV.find((s) => s[2].some(([k]) => k === here));

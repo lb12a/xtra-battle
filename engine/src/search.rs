@@ -5,6 +5,7 @@ use crate::ctx::{Ctx, MAXM, N_GLOB, N_MON};
 use crate::info::Tables;
 use crate::net::{ActSample, Model, Sample, sigmoid};
 use crate::policy::{self, Joint, SlotCand, joint_cands, quick_choice, unit};
+use crate::tactic::Guide;
 use pikapro::state::{PokemonState, SideId, Status, Volatiles};
 use pikapro::stats::calc_stat;
 use pikapro::{Battle, BattleRng, Choice, Format, Investment, Request, Seed, StatSystem};
@@ -477,6 +478,44 @@ pub fn preview(a: &Agent<'_>, pb: &Battle, side: SideId, cfg: &SearchCfg, rng: &
     Preview { own: pick(&rows, own, &px), foe: pick(&cols, foe, &py), value }
 }
 
+/// The best of `own` against the mix the foe is expected to bring, and how much
+/// it gives away against the plan the search would play, by its own estimate.
+pub fn best_plan(a: &Agent<'_>, pb: &Battle, side: SideId, pv: &Preview, own: &[Plan]) -> Option<(Plan, f32)> {
+    let Kind::Search(cfg) = a.kind else { return own.first().map(|p| (*p, 0.0)) };
+    let mut rng = BattleRng::new(Seed::fast(0x1EAD + side.index() as u64));
+    let sum: f32 = pv.foe.iter().map(|x| x.1).sum();
+    let mut value = |p: &Plan, reps: u32| -> f32 {
+        let mut s = 0.0;
+        for (q, share) in &pv.foe {
+            for r in 0..reps {
+                let mut b = pb.fork(Seed::fast(rng.next_u32() as u64));
+                let _ = b.submit(side, Choice::team(p.ids()));
+                let _ = b.submit(side.foe(), Choice::team(q.ids()));
+                // The first look is the network's, the others are played out.
+                let mut guard = 0;
+                while r > 0 && !b.is_over() && b.turn() <= cfg.ahead && guard < 400 {
+                    step_quick(a, &mut b, 0.3, &mut rng);
+                    guard += 1;
+                }
+                settle(a, &mut b, &mut rng);
+                let v = eval_state(a, &b);
+                s += share / sum.max(1e-6) * if side == SideId::P1 { v } else { 1.0 - v } / reps as f32;
+            }
+        }
+        s
+    };
+    let reps = 1 + cfg.reps;
+    let mut best: Option<(Plan, f32)> = None;
+    for p in own {
+        let v = value(p, reps);
+        if best.is_none_or(|b| v > b.1) {
+            best = Some((*p, v));
+        }
+    }
+    let free = pv.own.iter().max_by(|x, y| x.1.total_cmp(&y.1)).map_or(pv.value, |p| value(&p.0, reps));
+    best.map(|(p, v)| (p, free - v))
+}
+
 pub struct Decision {
     pub choice: Choice,
     pub value: Option<f32>,
@@ -484,11 +523,13 @@ pub struct Decision {
     pub own: Vec<(Choice, f32, f32)>,
     pub foe: Vec<(Choice, f32)>,
     pub acts: Vec<ActSample>,
+    /// Tactic steps this choice carries out.
+    pub by: Vec<(u8, u8)>,
 }
 
 impl Decision {
     fn plain(choice: Choice) -> Decision {
-        Decision { choice, value: None, own: vec![], foe: vec![], acts: vec![] }
+        Decision { choice, value: None, own: vec![], foe: vec![], acts: vec![], by: vec![] }
     }
 }
 
@@ -508,7 +549,9 @@ const GREEDY: [f32; policy::N_ACT] = {
 };
 
 impl Agent<'_> {
-    pub fn choose(&self, b: &Battle, side: SideId, belief: &Belief, rng: &mut BattleRng, keep: bool) -> Decision {
+    /// `guide` is what a tactic asks for: without a margin the only options,
+    /// with one a wish that is granted if it costs no more than that.
+    pub fn choose(&self, b: &Battle, side: SideId, belief: &Belief, rng: &mut BattleRng, keep: bool, guide: Option<&Guide>) -> Decision {
         let legal = b.legal_actions(side);
         let cfg = match self.kind {
             Kind::Random => return Decision::plain(legal.sample(rng)),
@@ -527,7 +570,25 @@ impl Agent<'_> {
         let mut slots: [Vec<SlotCand>; 2] = Default::default();
         let mut fslots: [Vec<SlotCand>; 2] = Default::default();
         let cx = Ctx::new(self.t, worlds[0].format(), worlds[0].state());
-        let mut own = joint_cands(&cx, &self.model.pol, side, legal, force(side), cfg.own, &mut slots);
+        let must = guide.filter(|g| g.margin.is_none()).map(|g| &g.allow);
+        let mut own = joint_cands(&cx, &self.model.pol, side, legal, force(side), cfg.own, &mut slots, must);
+        let fits = |c: &Choice| guide.is_some_and(|g| matches!(c, Choice::Actions(a) if g.allow.iter().zip(a).all(|(x, y)| x.as_ref().is_none_or(|x| x.contains(y)))));
+        if let Some(g) = guide
+            && g.margin.is_some()
+        {
+            // The slots' lists must keep their order, so this one has its own.
+            let mut t: [Vec<SlotCand>; 2] = Default::default();
+            for mut j in joint_cands(&cx, &self.model.pol, side, legal, force(side), 3, &mut t, Some(&g.allow)) {
+                if own.iter().all(|o| o.choice != j.choice) {
+                    for k in 0..2 {
+                        if let Some(c) = t[k].get(j.idx[k] as usize) {
+                            j.idx[k] = slots[k].iter().position(|x| x.act == c.act).unwrap_or(0) as u8;
+                        }
+                    }
+                    own.push(j);
+                }
+            }
+        }
         if own.is_empty() {
             return Decision::plain(legal.sample(rng));
         }
@@ -535,13 +596,14 @@ impl Agent<'_> {
         let mut fj: Vec<Option<Joint>> = if fl.is_waiting() {
             vec![None]
         } else {
-            joint_cands(&cx, &self.model.pol, foe, fl, force(foe), cfg.foe, &mut fslots).into_iter().map(Some).collect()
+            joint_cands(&cx, &self.model.pol, foe, fl, force(foe), cfg.foe, &mut fslots, None).into_iter().map(Some).collect()
         };
         if fj.is_empty() {
             fj.push(None);
         }
+        let by = |c: &Choice| if fits(c) { guide.map(|g| g.by.clone()).unwrap_or_default() } else { vec![] };
         if own.len() == 1 && !keep {
-            return Decision::plain(own[0].choice);
+            return Decision { by: by(&own[0].choice), ..Decision::plain(own[0].choice) };
         }
         let (mut n, k) = (own.len(), fj.len());
         let mut sum = vec![0.0f32; n * k];
@@ -584,7 +646,7 @@ impl Agent<'_> {
             let m = mean(&sum, &cnt);
             let (_, y, v) = solve(&m, n, k, 120);
             let row = |i: usize| -> f32 { (0..k).map(|j| m[i * k + j] * y[j]).sum() };
-            let live: Vec<usize> = (0..n).filter(|&i| row(i) > v - 0.12).collect();
+            let live: Vec<usize> = (0..n).filter(|&i| row(i) > v - 0.12 || fits(&own[i].choice)).collect();
             let cols: Vec<usize> = (0..k).filter(|&j| y[j] > 0.02 || k <= 3).collect();
             for r in cfg.first..cfg.first + cfg.refine {
                 for &i in &live {
@@ -625,7 +687,15 @@ impl Agent<'_> {
                 }
             }
         }
-        let mut d = Decision { choice: own[pick].choice, value: Some(v), own: vec![], foe: vec![], acts: vec![] };
+        if let Some(max) = guide.and_then(|g| g.margin) {
+            let row = |i: usize| -> f32 { (0..k).map(|j| m[i * k + j] * y[j]).sum() };
+            if let Some(i) = (0..n).filter(|&i| fits(&own[i].choice)).max_by(|&p, &q| row(p).total_cmp(&row(q)))
+                && row(i) >= v - max
+            {
+                pick = i;
+            }
+        }
+        let mut d = Decision { choice: own[pick].choice, value: Some(v), own: vec![], foe: vec![], acts: vec![], by: by(&own[pick].choice) };
         if keep {
             d.own = (0..n).map(|i| (own[i].choice, x[i], (0..k).map(|j| m[i * k + j] * y[j]).sum())).collect();
             d.foe = fj.iter().zip(&y).filter_map(|(f, p)| f.map(|f| (f.choice, *p))).collect();
